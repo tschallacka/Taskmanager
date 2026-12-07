@@ -5,8 +5,8 @@
     "aarch64-darwin": "sha256-myVK9VaKkyE3K8jMqjySCUYnoGoAqiaPFzxZuethgic="
   },
   "schema-deps": {
-    "x86_64-linux": "sha256-0qPWaAk+xLxRpS2CRpuiAKPwsw8q9jeSBh2bZbSJ0dY=",
-    "aarch64-linux": "sha256-fU93WZWm+KohXriuQHcRjAq4NonA+aJoEyWtf0cVP3Y=",
-    "aarch64-darwin": "sha256-lO0LzhlKAAYzzNSE/YPGSb2rEj4V+wZiUuqYunkGy6E="
+    "x86_64-linux": "sha256-n2Mb8Kd6vLrQHkENZObJr4NWncYC8Rpn+F0Z9Zb49n8=",
+    "aarch64-linux": "sha256-v4UnthZcxGg3DyLeCIJfneV+fvwqmBeYGpJU8MtRndw=",
+    "aarch64-darwin": "sha256-c5BJG/jNoS8fzk2R60x6smf/jmciE8Q10n0d1lmoYhA="
   }
 }
