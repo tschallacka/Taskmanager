@@ -2,6 +2,10 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.60.11 - 2026-12-28
+
+- **Security: "Team only" ends the customer's access.** Since 0.57.0, a project that had been shared with a customer and was then set back to Team only, or moved to another customer, stayed readable for the first customer's contacts: the project's customer was cleared, and its share row was not. Both go now. Projects set to Team only before this release keep their old share row until Team only is chosen again in the board's customer menu (`server/utils/projectCustomerInvite.ts`, `server/api/projects/[id].ts`, `app/pages/projects/[id].vue`, `tests/customer-access-ends-db.test.ts`).
+
 ## 0.60.9 - 2026-11-21
 
 - **A subtask opens in the task panel.** Each subtask row has an open arrow (on hover, always there on touch, and reachable with the keyboard). The subtask opens with its own description, assignee, dates, time, updates and subtasks, its address is a permalink, and the panel's title line shows Parent > Subtask with a link back to the parent (`app/components/kanban/SubtaskList.vue`, `app/components/kanban/TaskDrawer.vue`, `app/pages/projects/[id].vue`, `app/utils/subtaskPanel.ts`, `tests/subtask-panel.test.ts`, `docs/basics/subtasks-blockers-and-fields.md`).

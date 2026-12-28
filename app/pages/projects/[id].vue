@@ -359,7 +359,8 @@ watch(canPickCustomer, (can) => {
 
 async function pickCustomer(customerId: string | null, customerName: string | null) {
   const project = activeProject.value
-  if (!project || (project.customerId ?? null) === customerId) return
+  // "Team only" is always sent: it also ends a share left behind on a project that already reads as Team only.
+  if (!project || (customerId !== null && project.customerId === customerId)) return
   try {
     await setProjectCustomer(project.id, customerId, customerName)
   } catch {

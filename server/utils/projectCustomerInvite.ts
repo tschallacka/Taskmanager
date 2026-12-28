@@ -14,6 +14,20 @@ export async function shareProjectsWith(customerId: string, projectIds: string[]
   }
 }
 
+/**
+ * Ends the access that a change of a project's customer takes away. With no customer ("Team only") that is every customer's:
+ * each share row goes, or the contacts would go on reading a board the team sees as its own. With another customer it is the
+ * customer the project was filed under until now; a customer it was also shared with keeps it.
+ */
+export async function endCustomerAccess(projectId: string, previousId: string | null, nextId: string | null): Promise<void> {
+  if (previousId === nextId && nextId !== null) return
+  if (nextId === null) {
+    await db.delete(customerProjects).where(eq(customerProjects.projectId, projectId))
+  } else if (previousId !== null) {
+    await db.delete(customerProjects).where(and(eq(customerProjects.projectId, projectId), eq(customerProjects.customerId, previousId)))
+  }
+}
+
 // The Share path's write, in one step: the email invitation is made first, and only then the project is shared with the
 // customer. If the invitation cannot be made, the project stays where it was (Nina's S1).
 export async function fileAndInvite(input: { projectId: string, customerId: string, email: string, actorId: string, now: number }) {
