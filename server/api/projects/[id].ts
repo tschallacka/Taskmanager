@@ -3,6 +3,7 @@ import { projects, projectTasks } from '../../db/schema'
 import { eq } from 'drizzle-orm'
 import { requireProject, requireStaff } from '../../utils/projects'
 import { requireOrgCustomer } from '../../utils/customers'
+import { endCustomerAccess } from '../../utils/projectCustomerInvite'
 import { projectPeople } from '../../utils/people'
 import { isAccentColor } from '#shared/utils/colors'
 import { closeTopic, publicProjectTopic, publishFromEvent } from '../../utils/realtime'
@@ -87,6 +88,9 @@ export default defineEventHandler(async (event) => {
 
     const status = body.status === undefined ? undefined : parseProjectStatus(body.status)
     const dashboardWidgets = body.dashboardWidgets === undefined ? undefined : parseDashboardWidgets(body.dashboardWidgets)
+
+    // Before the project row changes: if this fails, the project does not say "Team only" while a customer still reads it.
+    if (customerId !== undefined) await endCustomerAccess(id, project.customerId, customerId)
 
     const [updated] = await db.update(projects)
       .set({
