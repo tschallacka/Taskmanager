@@ -1,8 +1,8 @@
 {
   "node-deps": {
-    "x86_64-linux": "sha256-RD4D6fg8OHVR/VeCXGNE8sO+aHaRaC8y0HWHymUDzGQ=",
-    "aarch64-linux": "sha256-3T+oAqi4WpeS8F8Mvtc8dVvWv7wUTsiuVUO5yMSNbWc=",
-    "aarch64-darwin": "sha256-myVK9VaKkyE3K8jMqjySCUYnoGoAqiaPFzxZuethgic="
+    "x86_64-linux": "sha256-0p5z5meGRU+pfKJp8Bi3rbDG+tSApnhgviYim1cDsNs=",
+    "aarch64-linux": "sha256-/OeCqEUW2bsRB7OWFicMsQR+tM4H48D64AbBUHizOwU=",
+    "aarch64-darwin": "sha256-D26QiGMBFqzNFSy3iKhAvNgDPn8kDIDt0fGu7P7oTpY="
   },
   "schema-deps": {
     "x86_64-linux": "sha256-AkmVvvHwampKoPNBCxD3sYxVG1N8SUisAOQyEri48EI=",
