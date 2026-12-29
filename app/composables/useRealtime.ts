@@ -13,7 +13,8 @@ type RealtimeMessage
   = | { type: 'ready' }
     | { type: 'pong' }
     | { type: 'projects', projectId?: string }
-    | { type: 'board', projectId: string }
+    // With `taskIds`, only these tasks changed.
+    | { type: 'board', projectId: string, taskIds?: string[] }
     | { type: 'resource', projectId: string, resource: string }
     | { type: 'notification' }
     | { type: 'collection', collection: string }
@@ -28,9 +29,15 @@ let worker: Worker | null = null
 
 // Changes arrive in bursts — a drag writes a task, a board and a project row —
 // so refetches are coalesced per slice.
-const pending = { projects: false, boards: new Set<string>() }
+const pending = { projects: false, boards: new Set<string>(), tasks: new Map<string, Set<string>>() }
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 const FLUSH_DELAY = 250
+// News of a few tasks costs a few kilobytes, so it waits just long enough to take a burst together.
+const TASKS_DELAY = 50
+// The server answers for this many tasks at a time (askedTaskIds); past it the whole board is read.
+const MAX_TASKS = 50
+// Whether the socket has been open before: news sent while it was closed is lost, so opening again means reading again.
+let wasConnected = false
 
 function clientId(): string {
   if (!_clientId.value) {
@@ -46,22 +53,31 @@ export function realtimeHeaders(): Record<string, string> {
 
 function scheduleFlush() {
   if (flushTimer) return
-  flushTimer = setTimeout(flush, FLUSH_DELAY)
+  flushTimer = setTimeout(flush, pending.projects || pending.boards.size ? FLUSH_DELAY : TASKS_DELAY)
 }
 
 async function flush() {
   flushTimer = null
   const { projects } = pending
   const boards = [...pending.boards]
+  // A list or board that is read whole has its changed tasks in it.
+  const tasks = projects ? [] : [...pending.tasks].filter(([projectId]) => !pending.boards.has(projectId))
   pending.projects = false
   pending.boards.clear()
+  pending.tasks.clear()
 
-  const { syncProjects, reloadBoardQuiet, activeProjectId, commentsTaskId, loadComments } = useProjects()
+  const { syncProjects, syncTasks, reloadBoardQuiet, activeProjectId, commentsTaskId, loadComments } = useProjects()
 
   // Goals and portfolios read their numbers off the boards, so board news moves them too.
-  if (projects || boards.length) notifyCollections(['goals', 'portfolios'])
+  if (projects || boards.length || tasks.length) notifyCollections(['goals', 'portfolios'])
 
   const work: Promise<unknown>[] = []
+
+  // A few changed tasks: they are read and nothing else is.
+  for (const [projectId, ids] of tasks) {
+    work.push(syncTasks(projectId, [...ids]))
+    if (commentsTaskId.value && ids.has(commentsTaskId.value)) work.push(loadComments(commentsTaskId.value))
+  }
 
   // Either kind of board news moves the sidebar's task counts and "edited" line.
   if (projects || boards.length) work.push(syncProjects())
@@ -119,9 +135,13 @@ function handle(message: RealtimeMessage) {
     case 'projects':
       pending.projects = true
       break
-    case 'board':
-      pending.boards.add(message.projectId)
+    case 'board': {
+      const ids = pending.tasks.get(message.projectId) ?? new Set<string>()
+      for (const id of message.taskIds ?? []) ids.add(id)
+      if (!message.taskIds?.length || ids.size > MAX_TASKS) pending.boards.add(message.projectId)
+      else pending.tasks.set(message.projectId, ids)
       break
+    }
     case 'resource':
       for (const listener of resourceListeners.get(message.resource) ?? []) listener(message.projectId)
       // A goal or portfolio shows its projects' latest status update.
@@ -161,6 +181,13 @@ function connect() {
     const message = event.data
     if (message.type === 'status') {
       _connected.value = !!message.connected
+      if (message.connected) {
+        if (wasConnected) {
+          pending.projects = true
+          scheduleFlush()
+        }
+        wasConnected = true
+      }
     } else if (message.type === 'gone') {
       // The session is over; a worker that went on trying would only fail again.
       closeWorker()

@@ -1,7 +1,9 @@
 import { db } from '../../../db'
 import { projectColumns, projectTasks, taskComments } from '../../../db/schema'
-import { and, eq, asc, inArray, count, isNull, isNotNull } from 'drizzle-orm'
+import { and, eq, asc, inArray, count, isNull } from 'drizzle-orm'
 import { requireProject } from '../../../utils/projects'
+import { askedTaskIds, liveRows, smallTask } from '../../../utils/boardRows'
+import { boardChanges, trashedCountOf } from '../../../utils/boardChanges'
 import { commentVisibilityFilter, taskVisibilityFilter } from '../../../utils/auth-helpers'
 import { listFields, loadFieldValues } from '../../../utils/customFields'
 import { githubBadgesForBoard } from '../../../utils/githubBadges'
@@ -29,7 +31,15 @@ export default defineEventHandler(async (event) => {
   const project = await requireProject(event, id)
   const isCustomer = project.audience === 'customer'
 
-  const includeTrashed = !isCustomer && getQuery(event).trashed === '1'
+  const query = getQuery(event)
+  const includeTrashed = !isCustomer && query.trashed === '1'
+  // The app asks for the small form: what a card draws, without the descriptions (boardRows.ts). The full form stays for a page
+  // that was open before this one existed, and for the AI chat, which reads the texts.
+  const small = query.small === '1'
+  // A few changed tasks, for a screen that has the rest.
+  const asked = askedTaskIds(query.tasks)
+  if (asked) return boardChanges(project, asked)
+
   const liveColumns = isNull(projectColumns.deletedAt)
   const liveTasks = isNull(projectTasks.deletedAt)
 
@@ -57,25 +67,8 @@ export default defineEventHandler(async (event) => {
         .orderBy(asc(projectTasks.position))
     : []
 
-  // Subtasks share their parent's column but are not cards. They come in a list
-  // of their own, which the cards count from and the task panel lists, and they
-  // can nest to any depth (a subtask of a subtask, and so on). A subtask is only
-  // kept while walking up its chain of parents actually reaches a live top-level
-  // task — a trashed top-level task (or a broken link partway up, which means an
-  // ancestor was filtered out of `rows`) hides everything under it, at every
-  // depth, until that ancestor goes back or goes for good.
-  const rowsById = new Map(rows.map(t => [t.id, t]))
-  const tasks = rows.filter(t => !t.parentTaskId)
-  function hasLiveTopLevelAncestor(row: typeof rows[number]): boolean {
-    let current = row
-    while (current.parentTaskId) {
-      const parent = rowsById.get(current.parentTaskId)
-      if (!parent) return false
-      current = parent
-    }
-    return !current.deletedAt
-  }
-  const subtasks = rows.filter(t => t.parentTaskId && hasLiveTopLevelAncestor(t))
+  // The subtasks come in a list of their own, which the cards count from and the task panel lists (boardRows.ts).
+  const { tasks, subtasks } = liveRows(rows)
 
   const taskIds = tasks.map(t => t.id)
   const allTaskIds = [...tasks, ...subtasks].map(t => t.id)
@@ -96,20 +89,7 @@ export default defineEventHandler(async (event) => {
   // even when the trashed rows were not asked for. A live task never sits in a
   // trashed column — deleting one hands its tasks to a neighbour — so the two
   // counts do not overlap.
-  const countTrashed = async () => {
-    if (isCustomer) return 0
-    const [[trashedTasks], [trashedColumns]] = await Promise.all([
-      db
-        .select({ total: count() })
-        .from(projectTasks)
-        .where(and(eq(projectTasks.projectId, id), isNotNull(projectTasks.deletedAt), isNull(projectTasks.parentTaskId))),
-      db
-        .select({ total: count() })
-        .from(projectColumns)
-        .where(and(eq(projectColumns.projectId, id), isNotNull(projectColumns.deletedAt)))
-    ])
-    return Number(trashedTasks?.total ?? 0) + Number(trashedColumns?.total ?? 0)
-  }
+  const countTrashed = () => isCustomer ? 0 : trashedCountOf(id)
 
   // Custom fields are the team's own: a contact's board carries neither the
   // definitions nor anyone's values.
@@ -154,8 +134,8 @@ export default defineEventHandler(async (event) => {
     shareAdmin,
     members,
     columns,
-    tasks: tasks.map(task => ({ ...task, ...marks.get(task.id) })),
-    subtasks,
+    tasks: tasks.map(task => ({ ...(small ? smallTask(task) : task), ...(small && !marks.get(task.id)?.blocked ? {} : marks.get(task.id)) })),
+    subtasks: small ? subtasks.map(smallTask) : subtasks,
     fields,
     fieldValues,
     githubBadges,

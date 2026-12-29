@@ -5,15 +5,13 @@ const { board, subtasks, isTrashed } = useProjects()
 
 const route = useRoute()
 
-const IMG_SRC = /<img[^>]+src="(\/api\/attachments\/tasks\/[^"]+)"/g
-
 const files = computed(() =>
   [...(board.value?.tasks ?? []), ...subtasks.value]
     .filter(task => !isTrashed(task))
     .flatMap(task =>
-      [...(task.description ?? '').matchAll(IMG_SRC)].map(match => ({
-        url: match[1]!,
-        name: match[1]!.split('/').pop()!,
+      (task.card?.images ?? []).map(url => ({
+        url,
+        name: url.split('/').pop()!,
         taskId: task.parentTaskId ?? task.id,
         taskTitle: task.title
       }))

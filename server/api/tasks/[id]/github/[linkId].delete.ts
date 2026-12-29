@@ -15,6 +15,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode, message: result.message })
   }
 
-  await publishFromEvent(event, { type: 'board', projectId: project.id })
+  await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [task.id] })
   return { ok: true }
 })

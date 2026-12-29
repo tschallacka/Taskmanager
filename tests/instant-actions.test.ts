@@ -6,8 +6,9 @@ import assert from 'node:assert/strict'
 import * as vue from 'vue'
 import type { ProjectTask } from '../app/composables/useProjects'
 import { createWriteQueue, newRowId, slotBetween } from '../app/utils/boardWrites'
+import { taskText } from '../app/utils/taskTexts'
 
-interface Call { url: string, method: string, body: Record<string, unknown>, answer: (value: unknown) => void, refuse: () => void }
+interface Call { url: string, query: Record<string, string>, method: string, body: Record<string, unknown>, answer: (value: unknown) => void, refuse: () => void }
 let calls: Call[] = []
 
 const autoImports = globalThis as unknown as Record<string, unknown>
@@ -15,8 +16,10 @@ for (const name of ['ref', 'computed', 'watch', 'reactive', 'shallowRef', 'reado
   autoImports[name] ??= (vue as unknown as Record<string, unknown>)[name]
 }
 autoImports.untypedFetch ??= () => Promise.reject(new Error('no network in tests'))
-autoImports.$fetch = (url: string, options: { method?: string, body?: Record<string, unknown> } = {}) => new Promise((resolve, reject) => {
-  calls.push({ url, method: options.method ?? 'GET', body: options.body ?? {}, answer: resolve, refuse: () => reject(new Error('refused')) })
+autoImports.$fetch = (address: string, options: { method?: string, body?: Record<string, unknown>, query?: Record<string, unknown> } = {}) => new Promise((resolve, reject) => {
+  const [url, search] = address.split('?') as [string, string | undefined]
+  const query = { ...Object.fromEntries(new URLSearchParams(search)), ...Object.fromEntries(Object.entries(options.query ?? {}).map(([key, value]) => [key, String(value)])) }
+  calls.push({ url, query, method: options.method ?? 'GET', body: options.body ?? {}, answer: resolve, refuse: () => reject(new Error('refused')) })
 })
 const { useProjects } = await import('../app/composables/useProjects')
 const store = useProjects()
@@ -33,7 +36,7 @@ async function waitFor(method: string, url: string): Promise<Call> {
 }
 
 function task(id: string, extra: Partial<ProjectTask> = {}): ProjectTask {
-  return { id, projectId: 'p', columnId: 'todo', title: id, description: '', tags: [], position: 0, createdAt: 1, updatedAt: 1, completedAt: null, deletedAt: null, ...extra }
+  return { id, projectId: 'p', columnId: 'todo', title: id, tags: [], position: 0, createdAt: 1, updatedAt: 1, completedAt: null, deletedAt: null, ...extra }
 }
 const column = (id: string, position: number) => ({ id, projectId: 'p', name: id, position, createdAt: 1 })
 const payload = (tasks: ProjectTask[], subtasks: ProjectTask[] = [], trashedCount = 0) =>
@@ -89,12 +92,14 @@ test('a refused change goes back and the caller hears of it', async () => {
   await waitFor('GET', '/api/projects/p/board')
 })
 
-test('a description shows once saved: until then its editor has it, and a refusal must not put the old text back there', async () => {
+test('a description is kept apart from the row once saved: until then its editor has it, and a refusal must not put the old text back there', async () => {
   const done = store.updateTask('a', { description: '<p>typed</p>' })
-  assert.equal(shown('a')!.description, '')
-  ;(await waitFor('PUT', '/api/tasks/a')).answer(task('a', { description: '<p>typed</p>', updatedAt: 2 }))
+  assert.equal(taskText('a'), undefined)
+  ;(await waitFor('PUT', '/api/tasks/a')).answer({ ...task('a', { updatedAt: 2 }), description: '<p>typed</p>' })
   await done
-  assert.equal(shown('a')!.description, '<p>typed</p>')
+  assert.deepEqual(taskText('a'), { html: '<p>typed</p>', updatedAt: 2 })
+  assert.equal('description' in shown('a')!, false)
+  assert.deepEqual(shown('a')!.card, { snippet: 'typed' }, 'the card shows its first words')
 })
 
 test('a move shows at once, takes its subtasks along, and does not read the whole board again', async () => {
@@ -207,13 +212,119 @@ test('a comment is in the thread at once, stays through a read, and is there onc
 
 test('the flat list shows a tick at once too', async () => {
   const load = store.ensureTasks()
-  ;(await waitFor('GET', '/api/tasks')).answer([{ id: 'x', projectId: 'other', projectName: 'O', columnId: 'k', title: 'x', description: '', tags: [], completedAt: null, updatedAt: 1 }])
+  ;(await waitFor('GET', '/api/tasks')).answer([{ id: 'x', projectId: 'other', projectName: 'O', columnId: 'k', title: 'x', tags: [], completedAt: null, updatedAt: 1 }])
   await load
   const done = store.updateTask('x', { completed: true })
   assert.ok(store.allTasks.value[0]!.completedAt)
   ;(await waitFor('PUT', '/api/tasks/x')).refuse()
   await assert.rejects(done)
   assert.equal(store.allTasks.value[0]!.completedAt, null)
+})
+
+// ─── Only what changed ──────────────────────────────────────
+
+const delta = (extra: Record<string, unknown>) => ({ tasks: [], subtasks: [], places: {}, blocked: {}, total: 4, commentCounts: {}, githubBadges: {}, fieldValues: {}, trashedCount: 0, ...extra })
+
+test('news of one task reads that task: the others stay the same objects, and the marks and places follow', async () => {
+  const [b, c] = [shown('b'), shown('c')]
+  const sync = store.syncTasks('p', ['a'])
+  const call = await waitFor('GET', '/api/projects/p/board')
+  assert.equal(call.query.tasks, 'a')
+  const { tags: _tags, ...small } = task('a', { title: 'Renamed', columnId: 'done', position: 500, updatedAt: 9 })
+  call.answer(delta({ tasks: [small], subtasks: [task('s', { parentTaskId: 'a', columnId: 'done' })], places: { a: 500, c: 1000 }, blocked: { b: { blocked: true, blockedBy: ['a'] } }, commentCounts: { a: 3 } }))
+  await sync
+  assert.equal(shown('a')!.title, 'Renamed')
+  assert.deepEqual(shown('a')!.tags, [], 'an empty value the server left out is read as empty')
+  assert.deepEqual(ids('done'), ['a', 'c'], 'the card beside it moved over')
+  assert.notEqual(shown('c'), c)
+  assert.deepEqual(shown('b')!.blockedBy, ['a'])
+  assert.equal(shown('b')!.title, b!.title)
+  assert.equal(store.commentCount('a'), 3)
+  assert.equal(calls.length, 0, 'nothing else is read')
+})
+
+test('a value that was cleared elsewhere is cleared here', async () => {
+  const set = store.syncTasks('p', ['a'])
+  ;(await waitFor('GET', '/api/projects/p/board')).answer(delta({ tasks: [task('a', { dueOn: '2027-01-01', updatedAt: 2 })], subtasks: [task('s', { parentTaskId: 'a' })] }))
+  await set
+  assert.equal(shown('a')!.dueOn, '2027-01-01')
+  const { dueOn: _dueOn, ...small } = task('a', { updatedAt: 3 })
+  const cleared = store.syncTasks('p', ['a'])
+  ;(await waitFor('GET', '/api/projects/p/board')).answer(delta({ tasks: [small], subtasks: [task('s', { parentTaskId: 'a' })] }))
+  await cleared
+  assert.equal(shown('a')!.dueOn, undefined)
+})
+
+test('a task that is not in the answer is gone, with its subtasks', async () => {
+  const sync = store.syncTasks('p', ['a'])
+  ;(await waitFor('GET', '/api/projects/p/board')).answer(delta({ total: 2, trashedCount: 1 }))
+  await sync
+  assert.deepEqual(ids('todo'), ['b'])
+  assert.equal(store.subtasks.value.length, 0)
+  assert.equal(store.trashedCount.value, 1)
+  assert.equal(calls.length, 0)
+})
+
+test('a board that missed something else reads itself again', async () => {
+  const sync = store.syncTasks('p', ['a'])
+  ;(await waitFor('GET', '/api/projects/p/board')).answer(delta({ tasks: [task('a')], subtasks: [task('s', { parentTaskId: 'a' })], total: 9 }))
+  await sync
+  const full = await waitFor('GET', '/api/projects/p/board')
+  assert.equal(full.query.small, '1')
+  assert.equal(full.query.tasks, undefined)
+})
+
+test('news that crosses a change of ours does not undo it', async () => {
+  const sync = store.syncTasks('p', ['a'])
+  const early = await waitFor('GET', '/api/projects/p/board')
+  const done = store.updateTask('a', { completed: true })
+  ;(await waitFor('PUT', '/api/tasks/a')).answer(task('a', { completedAt: 5, updatedAt: 9 }))
+  await done
+  early.answer(delta({ tasks: [task('a')], subtasks: [task('s', { parentTaskId: 'a' })] }))
+  await sync
+  assert.equal(shown('a')!.completedAt, 5)
+})
+
+test('news of a task on another board changes the flat list alone', async () => {
+  const row = (id: string, updatedAt: number) => ({ id, projectId: 'other', projectName: 'O', columnId: 'k', title: id, tags: [], completedAt: null, updatedAt })
+  // The list was loaded by the test before; this is the whole read of a list that is.
+  const load = store.syncProjects()
+  ;(await waitFor('GET', '/api/projects')).answer([])
+  const list = await waitFor('GET', '/api/tasks')
+  assert.equal(list.query.fields, 'list', 'without the descriptions')
+  list.answer([row('x', 2), row('y', 1)])
+  ;(await waitFor('GET', '/api/projects/p')).answer({ id: 'p', name: 'P', updatedAt: 1 })
+  await load
+  const sync = store.syncTasks('other', ['x', 'y'])
+  const call = await waitFor('GET', '/api/tasks')
+  assert.deepEqual(call.query, { fields: 'list', ids: 'x,y' })
+  call.answer([row('y', 5)])
+  await sync
+  assert.deepEqual(store.allTasks.value.map(task => task.id), ['y'], 'x is gone')
+})
+
+test('a description is read once, again when its task changed, and never replaced by an older one', async () => {
+  const [one, two] = [store.loadTaskText('a'), store.loadTaskText('a')]
+  ;(await waitFor('GET', '/api/tasks/a')).answer({ id: 'a', description: 'first', updatedAt: 1 })
+  await Promise.all([one, two])
+  await store.loadTaskText('a')
+  assert.equal(calls.length, 0)
+  const sync = store.syncTasks('p', ['a'])
+  ;(await waitFor('GET', '/api/projects/p/board')).answer(delta({ tasks: [task('a', { updatedAt: 7 })], subtasks: [task('s', { parentTaskId: 'a' })] }))
+  await sync
+  const again = store.loadTaskText('a')
+  assert.equal(taskText('a')!.html, 'first', 'the kept one shows in the meantime')
+  ;(await waitFor('GET', '/api/tasks/a')).answer({ id: 'a', description: 'second', updatedAt: 7 })
+  await again
+  const texts = store.ensureTaskTexts()
+  ;(await waitFor('GET', '/api/tasks')).answer([{ id: 'a', description: 'old', updatedAt: 3 }])
+  await texts
+  assert.equal(taskText('a')!.html, 'second')
+  const next = store.ensureTaskTexts()
+  const call = await waitFor('GET', '/api/tasks')
+  assert.deepEqual(call.query, { fields: 'text', since: '3' })
+  call.answer([])
+  await next
 })
 
 test('the queue holds back only what shares a key, and a failure holds back nothing', async () => {

@@ -72,12 +72,22 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 const ALL_SCOPES: ApiKeyScope[] = [...API_KEY_SCOPES]
 
+// The tools that change one task and nothing beside it, so an open board reads that task again and not all of them. Any other
+// tool, and an answer that does not name its task, has the whole board read.
+const ONE_TASK_TOOLS = new Set(['create_task', 'update_task', 'move_task', 'delete_task', 'post_task_update', 'edit_task_update', 'delete_task_update'])
+
+function changedTask(tool: string, answer: Record<string, unknown>): { taskIds?: string[] } {
+  if (!ONE_TASK_TOOLS.has(tool)) return {}
+  const id = asRecord(answer.task).id ?? (tool === 'delete_task' ? answer.id : undefined)
+  return typeof id === 'string' ? { taskIds: [id] } : {}
+}
+
 /**
  * Tells the workspace's open browsers that an agent changed something, so a
  * board on screen refreshes instead of going stale. Board results carry the
  * board they touched; anything else falls back to the coarse signal.
  */
-async function announceWrite(tool: { scope: ApiKeyScope, resource?: ProjectResource, collection?: WorkspaceCollection }, value: unknown, context: ApiKeyContext) {
+async function announceWrite(tool: { name: string, scope: ApiKeyScope, resource?: ProjectResource, collection?: WorkspaceCollection }, value: unknown, context: ApiKeyContext) {
   if (tool.scope !== 'boards:write') return
 
   const topic = workspaceTopic(context.userId, context.teamId)
@@ -93,7 +103,7 @@ async function announceWrite(tool: { scope: ApiKeyScope, resource?: ProjectResou
     : undefined
 
   const event: RealtimeEvent = typeof projectId === 'string'
-    ? { type: 'board', projectId }
+    ? { type: 'board', projectId, ...changedTask(tool.name, record) }
     // Creating or renaming a board changes the list itself, and the client
     // reloads the open board along with it. The board-shaped results carry
     // their own id, which a renamed board's readers need.

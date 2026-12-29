@@ -2,6 +2,13 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.63.0 - 2026-12-29
+
+- **A board is sent without its descriptions.** It carries what a card draws (the first words, the checklist, the date, the images) and leaves empty values out; a board of 420 tasks and as many subtasks went from 1,393 KB to 279 KB before compression. A task's description is read when a pointer rests on its card or the panel opens, and kept. The editor opens only on the latest text, so nothing can be typed over one this screen has not seen (`shared/utils/taskCard.ts`, `server/utils/boardRows.ts`, `server/api/projects/[id]/board.get.ts`, `server/api/tasks/[id].ts`, `app/utils/taskTexts.ts`, `app/components/kanban/TaskDrawer.vue`).
+- **A change made by someone else brings that task, not the whole board.** The socket names the tasks that changed and the open board reads those: a few kilobytes. A screen that missed something notices by the number of tasks and reads the board again, and it does so after a lost connection too. Only the board's own team is told which task changed: a customer, a guest and a shared link's reader still hear only that something did (`server/utils/realtime.ts`, `server/utils/boardChanges.ts`, `app/utils/boardDelta.ts`, `app/composables/useRealtime.ts`, `tests/small-board-db.test.ts`).
+- **Home, My tasks and the search** read the list of tasks without the descriptions. The search fetches those when it is opened, and after the first time only the ones that changed (`server/api/tasks.get.ts`).
+- **The task panel and the editor build less at once.** The formatting bubble is built with the first selection, and Time, Blocked by and GitHub follow the title and the description (`app/components/editor/EditorBubbleMenu.vue`).
+
 ## 0.62.0 - 2026-12-29
 
 - **What you do shows at once.** Adding, moving, finishing, assigning, renaming, labelling, deleting and restoring a task, its dates, custom fields and subtasks, comments, and adding, renaming, colouring and moving a column no longer wait for the server. The change is drawn first and sent after; a refused one goes back with a message. Changes to one task go out in the order they were made, and closing the page while some are still on their way asks first (`app/utils/boardWrites.ts`, `app/composables/useProjects.ts`, `app/composables/useCustomFields.ts`, `tests/instant-actions.test.ts`).

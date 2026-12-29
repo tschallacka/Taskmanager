@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
 
   if (event.method === 'DELETE') {
     await db.delete(taskComments).where(eq(taskComments.id, commentId))
-    await publishFromEvent(event, { type: 'board', projectId: task.projectId })
+    await publishFromEvent(event, { type: 'board', projectId: task.projectId, taskIds: [task.id] })
     return { ok: true }
   }
 
@@ -65,6 +65,6 @@ export default defineEventHandler(async (event) => {
     .where(eq(taskComments.id, commentId))
     .returning()
 
-  await publishFromEvent(event, { type: 'board', projectId: task.projectId })
+  await publishFromEvent(event, { type: 'board', projectId: task.projectId, taskIds: [task.id] })
   return { id: updated!.id, body: updated!.body, visibility: updated!.visibility, editedAt: updated!.editedAt }
 })

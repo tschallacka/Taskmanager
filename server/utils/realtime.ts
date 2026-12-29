@@ -28,7 +28,9 @@ import { hiddenCrewShadows } from './boardTree'
  */
 export type RealtimeEvent
   = | { type: 'projects', projectId?: string }
-    | { type: 'board', projectId: string }
+    // `taskIds`: the change is to these tasks and nothing else on the board, so a screen that has the board asks for them
+    // alone. It goes to the board's own team only (publish).
+    | { type: 'board', projectId: string, taskIds?: string[] }
     // A staff-only collection on a board changed: which one, so only the views
     // showing it refetch.
     | { type: 'resource', projectId: string, resource: ProjectResource }
@@ -128,13 +130,13 @@ export function closeTopic(topic: string, code = 4404, reason = 'Not shared') {
  * Sends once to every peer on any of the topics; a peer on two hears it once. With `viewers`, only the signed-in
  * people in that set hear it: a peer with no person behind it (a shared link) is left out.
  */
-function fanout(topics: Set<string>, payload: string, originClientId?: string | null, viewers?: Set<string> | null) {
+function fanout(topics: Set<string>, payloadFor: (subscription: Subscription) => string, originClientId?: string | null, viewers?: Set<string> | null) {
   for (const [peer, subscription] of subscriptions) {
     if (!subscription.topics.some(topic => topics.has(topic))) continue
     if (originClientId && subscription.clientId === originClientId) continue
     if (viewers && !(subscription.userId && viewers.has(subscription.userId))) continue
     try {
-      peer.send(payload)
+      peer.send(payloadFor(subscription))
     } catch {
       // A peer that died between the change and the fan-out is dropped on close.
     }
@@ -153,6 +155,7 @@ async function projectTopics(projectId: string): Promise<string[]> {
     .from(projects)
     .where(eq(projects.id, projectId))
   if (!project) return []
+  // The board's own workspace first: publish reads it from here.
   const topics = [workspaceTopic(project.userId, project.teamId), guestTopic(projectId)]
   if (project.customerId) topics.push(customerTopic(project.customerId))
   return topics
@@ -196,9 +199,12 @@ export async function publish(topic: string, event: RealtimeEvent, originClientI
   // contacts, and whoever holds the shared link. A staff-only collection or a
   // personal notification goes to the one topic it was addressed to and nowhere
   // else, so a contact is not even told that the team has been talking.
+  let ownTopic: string | null = null
   if (event.type === 'projects' || event.type === 'board') {
     if (event.projectId) {
-      for (const extra of await projectTopics(event.projectId).catch(() => [])) topics.add(extra)
+      const around = await projectTopics(event.projectId).catch(() => [])
+      ownTopic = around[0] ?? null
+      for (const extra of around) topics.add(extra)
     }
 
     const publicTopic = publicTopicFor(event)
@@ -213,7 +219,11 @@ export async function publish(topic: string, event: RealtimeEvent, originClientI
     ? await shadowViewers(projectId).catch(() => new Set<string>())
     : null
 
-  fanout(topics, JSON.stringify(event), originClientId, viewers)
+  // The ids of changed tasks are the team's: a contact, a guest or a shared link's reader is only told that the board
+  // changed, so an internal task's id does not reach them.
+  const full = JSON.stringify(event)
+  const plain = event.type === 'board' && event.taskIds ? JSON.stringify({ type: 'board', projectId: event.projectId }) : full
+  fanout(topics, subscription => ownTopic && subscription.topics.includes(ownTopic) ? full : plain, originClientId, viewers)
 }
 
 /**

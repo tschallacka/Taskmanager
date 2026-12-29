@@ -24,7 +24,7 @@
       // A board's id is longer than the name of any page beside it (/projects/portfolios).
       var board = /^\/projects\/([a-z0-9]{14,})(\/|$)/.exec(location.pathname)
       if (board) {
-        ask('/api/projects/' + board[1] + '/board')
+        ask('/api/projects/' + board[1] + '/board?small=1')
         ask('/api/projects/' + board[1] + '/people')
       }
       window.__tmEarly = early

@@ -8,6 +8,7 @@ import { absoluteUrl, copyTaskLink } from '~/utils/copyTaskLink'
 import { activityStartsOpen, taskPanelPath } from '~/utils/taskPanelUrl'
 import { panelTrail } from '~/utils/subtaskPanel'
 import { taskLink } from '~/utils/taskLink'
+import { isTextCurrent, taskText } from '~/utils/taskTexts'
 import { shouldAdoptServerDescription, stripPendingPlaceholders } from '~/utils/editor/imagePlaceholders'
 
 interface Task {
@@ -15,7 +16,6 @@ interface Task {
   projectId?: string
   columnId: string
   title: string
-  description: string
   tags: string[]
   visibility?: Visibility
   assigneeId?: string | null
@@ -34,7 +34,7 @@ import('~/components/RichEditor.vue').then((module) => {
   RichEditor.value = module.default
 }).catch(() => {})
 // The panel is drawn in three steps, so a click shows the task at once: the title, the properties and the description as
-// text; then what is below them; then the editor, which takes longer to build than all the rest. Each step waits until the
+// text; then the other sections; then the editor, which takes longer to build than all the rest. Each step waits until the
 // one before is on screen. Going from one task to another in an open panel keeps what is there.
 const step = ref(1)
 const belowWanted = computed(() => step.value > 1)
@@ -59,10 +59,32 @@ watch(() => props.task?.id, (id, previousId) => {
 onBeforeUnmount(() => {
   if (stepTimer) clearTimeout(stepTimer)
 })
+// The board comes without the descriptions, so the task's own is read when it is opened (or a moment before, KanbanBoard.vue).
+// What is kept from an earlier visit shows at once as text; the editor waits until the text is as new as the task, so
+// nothing can be typed over a description this screen has not seen. Once it is, the editor stays.
+const shownText = computed(() => taskText(shownTask.value?.id)?.html)
+const textReady = ref(false)
+const textFailed = ref(false)
+const showsEditor = computed(() => Boolean(RichEditor.value && editorWanted.value && textReady.value))
+async function readText() {
+  const task = props.task
+  if (!task) return
+  textFailed.value = false
+  if (isTextCurrent(task.id, task.updatedAt)) {
+    textReady.value = true
+    return
+  }
+  try {
+    await loadTaskText(task.id)
+    if (props.task?.id === task.id) textReady.value = true
+  } catch {
+    if (props.task?.id === task.id) textFailed.value = !textReady.value
+  }
+}
 // The description as plain text, for the moment before the editor is there. Text only: nothing of it is put in the page as HTML.
 const plainDescription = computed(() => {
-  if (RichEditor.value && editorWanted.value) return ''
-  const html = (shownTask.value?.description ?? '').replace(/<(br|\/p|\/h[1-6]|\/li|\/blockquote|\/pre)\b[^>]*>/gi, '$&\n')
+  if (showsEditor.value) return ''
+  const html = (shownText.value ?? '').replace(/<(br|\/p|\/h[1-6]|\/li|\/blockquote|\/pre)\b[^>]*>/gi, '$&\n')
   return new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim() ?? ''
 })
 
@@ -112,6 +134,7 @@ const {
   restoreTask,
   loadComments,
   clearComments,
+  loadTaskText,
   board,
   subtasks: subtaskRows
 } = useProjects()
@@ -302,10 +325,12 @@ watch(() => props.task?.id, (id, previousId) => {
 
   titleDraft.value = props.task?.title ?? ''
   suppressSave = true
-  editorContent.value = props.task?.description ?? ''
+  editorContent.value = taskText(id)?.html ?? ''
   nextTick(() => {
     suppressSave = false
   })
+  textReady.value = false
+  void readText()
 
   tagDraft.value = ''
   tagHighlight.value = -1
@@ -320,7 +345,12 @@ watch(() => props.task?.title, (title) => {
   if (title !== titleDraft.value) titleDraft.value = title
 })
 
-watch(() => props.task?.description, (description) => {
+// The row changed, so its description may have.
+watch(() => props.task?.updatedAt, (now, before) => {
+  if (now && before) void readText()
+})
+
+watch(() => taskText(props.task?.id)?.html, (description) => {
   if (description === undefined || descDirty || descTimer) return
   // An answer to our own save, or a copy taken while an upload is pending, must not replace the editor (see shouldAdoptServerDescription).
   if (!shouldAdoptServerDescription(description, editorContent.value, ownSaves)) return
@@ -1031,38 +1061,62 @@ const menuItems = computed(() => [[
             />
           </dl>
 
-          <KanbanTaskTime
-            v-if="!readonly && shownTask"
-            :task-id="shownTask.id"
-          />
+          <template v-if="belowWanted">
+            <KanbanTaskTime
+              v-if="!readonly && shownTask"
+              :task-id="shownTask.id"
+            />
 
-          <KanbanTaskBlockers
-            v-if="shownTask"
-            :task-id="shownTask.id"
-            :readonly="readonly"
-          />
+            <KanbanTaskBlockers
+              v-if="shownTask"
+              :task-id="shownTask.id"
+              :readonly="readonly"
+            />
 
-          <KanbanTaskGithub
-            v-if="shownTask"
-            :task-id="shownTask.id"
-            :readonly="readonly"
+            <KanbanTaskGithub
+              v-if="shownTask"
+              :task-id="shownTask.id"
+              :readonly="readonly"
+            />
+          </template>
+          <!-- Their room is kept for the moment before they are there, so the description does not jump down. -->
+          <div
+            v-else-if="!readonly"
+            aria-hidden="true"
+            class="min-h-[17.8rem] shrink-0 border-t border-default"
           />
 
           <!-- Description (before the subtasks, redesign card 5/9): the rich-text editor, bounded so it keeps its own scroll -->
           <div class="flex min-h-72 flex-col border-t border-default">
             <div
-              v-if="readonly"
+              v-if="textFailed"
+              class="flex items-center gap-3 px-5 py-3 text-sm text-muted"
+              role="alert"
+              data-description-failed
+            >
+              The description could not be loaded.
+              <UButton
+                label="Try again"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                @click="readText"
+              />
+            </div>
+            <div
+              v-else-if="readonly"
               class="min-h-0 flex-1 overflow-y-auto"
             >
-              <ReadOnlyRichText :content="shownTask.description" />
+              <ReadOnlyRichText :content="shownText ?? ''" />
             </div>
-            <!-- The text shows at once; the editor takes its place when its code has arrived. -->
+            <!-- The text shows at once; the editor takes its place when its code has arrived and the text is the latest. -->
             <p
-              v-else-if="!RichEditor || !editorWanted"
-              class="min-h-0 flex-1 overflow-y-auto whitespace-pre-line px-5 py-3 text-sm text-default"
+              v-else-if="!showsEditor"
+              class="min-h-0 flex-1 overflow-y-auto whitespace-pre-line px-5 py-3 text-sm"
+              :class="shownText === undefined ? 'text-dimmed' : 'text-default'"
               data-description-text
             >
-              {{ plainDescription }}
+              {{ shownText === undefined ? 'Loading…' : plainDescription }}
             </p>
             <RichEditor
               v-else

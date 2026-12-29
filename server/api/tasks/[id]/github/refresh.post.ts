@@ -13,6 +13,6 @@ export default defineEventHandler(async (event) => {
 
   const { links } = await readTaskGithubLinks({ taskId: task.id, audience: project.audience, refresh: true })
 
-  await publishFromEvent(event, { type: 'board', projectId: project.id })
+  await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [task.id] })
   return links
 })

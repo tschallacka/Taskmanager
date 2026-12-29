@@ -10,13 +10,14 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 
 test('the flat task endpoint has a counts mode that returns only id, project and column', () => {
   const endpoint = read('server/api/tasks.get.ts')
-  assert.match(endpoint, /getQuery\(event\)\.fields === 'counts'/, 'the counts mode is selected by the query')
-  const counts = endpoint.slice(endpoint.indexOf('const countFields'), endpoint.indexOf('const countFields') + 200)
+  assert.match(endpoint, /\['counts', 'list', 'text'\]\.includes\(String\(query\.fields\)\)/, 'the counts mode is selected by the query')
+  const at = endpoint.indexOf('const countFields')
+  const counts = endpoint.slice(at, endpoint.indexOf('}', at))
   assert.match(counts, /id: projectTasks\.id/)
   assert.match(counts, /projectId: projectTasks\.projectId/)
   assert.match(counts, /columnId: projectTasks\.columnId/)
   assert.doesNotMatch(counts, /description|title|tags/, 'the counts mode carries no text')
-  assert.match(endpoint, /\.select\(slim \? countFields : fullFields\)/, 'the same query serves both modes, so the access rules are one code path')
+  assert.match(endpoint, /\.select\(\{ counts: countFields, list: listFields, text: textFields, full: [^\n]*\}\[fields\]\)/, 'the same query serves every mode, so the access rules are one code path')
 })
 
 test('the sidebar loads the counts, not the full list, when it mounts', () => {

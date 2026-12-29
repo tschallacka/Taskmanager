@@ -75,7 +75,8 @@ function askedOn(pathname: string, signedIn = true): string[] {
 
 test('the page asks early for a board and its people on a direct link, also on a link to a task', () => {
   const start = ['/api/auth/get-session', '/api/projects', '/api/settings']
-  const board = ['/api/projects/mw7vn0cp9pspxfvjru/board', '/api/projects/mw7vn0cp9pspxfvjru/people']
+  const board = ['/api/projects/mw7vn0cp9pspxfvjru/board?small=1', '/api/projects/mw7vn0cp9pspxfvjru/people']
+  assert.match(read('app/composables/useProjects.ts'), /return `\/api\/projects\/\$\{id\}\/board\?small=1\$\{_showTrashed/, 'the app asks for the same address, or the early answer is not used')
   assert.deepEqual(askedOn('/projects/mw7vn0cp9pspxfvjru'), [...start, ...board])
   assert.deepEqual(askedOn('/projects/mw7vn0cp9pspxfvjru/mwqkdlwb925fiobclt4'), [...start, ...board])
   assert.deepEqual(askedOn('/projects/portfolios'), start, 'a page beside the boards is not taken for one')

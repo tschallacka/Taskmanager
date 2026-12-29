@@ -1,6 +1,7 @@
 import { reactive, ref, watch } from 'vue'
 import { markdownToHtml, htmlToMarkdown } from '~/utils/markdown'
 import { toWireMessages } from '~/utils/chatHistory'
+import { taskText } from '~/utils/taskTexts'
 
 // ─── Types ───────────────────────────────────────────────────
 
@@ -202,10 +203,14 @@ async function executeTool(name: string, args: Record<string, unknown>): Promise
       }
     }
     case 'search_tasks': {
-      const { allTasks, projects } = useProjects()
+      const { allTasks, projects, ensureTasks, ensureTaskTexts } = useProjects()
       const query = String(args.query ?? '').toLowerCase()
       const tags = toStringArray(args.tags).map(t => t.toLowerCase())
+      // The list comes without the descriptions, and this search reads them.
+      await ensureTasks()
+      await ensureTaskTexts()
       const results = allTasks.value
+        .map(t => ({ ...t, description: taskText(t.id)?.html ?? '' }))
         .filter((t) => {
           if (tags.length && !tags.every(tag => (t.tags ?? []).includes(tag))) return false
           if (!query) return true

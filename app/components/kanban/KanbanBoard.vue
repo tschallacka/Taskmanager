@@ -34,7 +34,8 @@ const {
   setColumnColor,
   moveColumn,
   deleteColumn,
-  restoreColumn
+  restoreColumn,
+  loadTaskText
 } = useProjects()
 
 const toast = useToast()
@@ -74,6 +75,31 @@ async function onAssign(taskId: string, personId: string | null) {
     toast.add({ title: 'Could not change the assignee', icon: 'i-lucide-alert-triangle', color: 'error' })
   }
 }
+
+// ─── Reading ahead ──────────────────────────────────────────
+
+// The board comes without the descriptions. A pointer that rests on a card, or a press, is most often followed by a click,
+// so the text is asked for then and is there when the panel opens.
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+let hoveredId: string | null = null
+const cardOf = (event: Event) => (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null
+function readAhead(id: string | null) {
+  if (id) loadTaskText(id).catch(() => {})
+}
+function onCardHover(event: PointerEvent) {
+  if (event.pointerType !== 'mouse') return
+  const id = cardOf(event)
+  if (id === hoveredId) return
+  hoveredId = id
+  if (hoverTimer) clearTimeout(hoverTimer)
+  hoverTimer = id ? setTimeout(readAhead, 80, id) : null
+}
+function onCardPress(event: PointerEvent) {
+  readAhead(cardOf(event))
+}
+onBeforeUnmount(() => {
+  if (hoverTimer) clearTimeout(hoverTimer)
+})
 
 // ─── Drag & drop ────────────────────────────────────────────
 
@@ -814,6 +840,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
     class="flex h-full min-h-0 items-stretch gap-3 overflow-x-auto px-4 py-4 lg:px-6"
     @touchstart.passive="onPhoneTouchStart"
     @touchend.passive="onPhoneTouchEnd"
+    @pointerover.passive="onCardHover"
+    @pointerdown.passive="onCardPress"
   >
     <section
       v-for="column in boardColumns"

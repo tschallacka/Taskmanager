@@ -42,6 +42,13 @@ export function ingestBoardFields(projectId: string, fields: ProjectField[], val
   _values.value = { ..._values.value, [projectId]: values }
 }
 
+/** The values of a few changed tasks; one the answer does not name has none any more. */
+export function mergeBoardFieldValues(projectId: string, taskIds: string[], values: Record<string, FieldValues>) {
+  const changed = new Set(taskIds)
+  const kept = Object.fromEntries(Object.entries(_values.value[projectId] ?? {}).filter(([id]) => !changed.has(id)))
+  _values.value = { ..._values.value, [projectId]: { ...kept, ...values } }
+}
+
 /** A team switch leaves nothing of the old workspace behind. */
 export function clearCustomFields() {
   _fields.value = {}

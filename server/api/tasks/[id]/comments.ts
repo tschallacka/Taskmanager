@@ -89,7 +89,7 @@ export default defineEventHandler(async (event) => {
   await notifyComment(project, _task, event.context.session.user.id, body, comment.visibility === 'internal', replyToId, comment.id)
   // A comment is an event too: the rules hear about it once it is saved.
   await fireRules({ type: 'comment_added', projectId: project.id, taskId: id, actorId: event.context.session.user.id, actorIsAgent: false, detail: null }, newRuleChain()).catch(() => {})
-  await publishFromEvent(event, { type: 'board', projectId: _task.projectId })
+  await publishFromEvent(event, { type: 'board', projectId: _task.projectId, taskIds: [id] })
   const [withPreview] = await attachReplyPreviews(id, [comment], project.audience)
   return { ...withPreview!, userName: event.context.session.user.name, keyName: null }
 })

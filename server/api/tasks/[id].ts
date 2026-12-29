@@ -44,6 +44,13 @@ export default defineEventHandler(async (event) => {
   // Widened for the delete below, which has to be able to find a card that is
   // already in the trash in order to remove it for good.
   const { task, project } = await requireTask(event, id, { includeDeleted: true })
+
+  // The text of one task, which its panel asks for: the board comes without it. Whoever sees the task may read it; the trash
+  // is the team's own.
+  if (event.method === 'GET') {
+    if (task.deletedAt && project.audience === 'customer') throw createError({ statusCode: 404, message: 'Task not found' })
+    return { id: task.id, projectId: task.projectId, updatedAt: task.updatedAt, description: task.description }
+  }
   requireStaff(project)
 
   if (event.method === 'DELETE') {
@@ -63,7 +70,7 @@ export default defineEventHandler(async (event) => {
     if (!permanent) await tellUnblockedOnTrash(project, task.id, event.context.session.user.id)
     await db.update(projects).set({ updatedAt: Date.now() }).where(eq(projects.id, project.id))
 
-    await publishFromEvent(event, { type: 'board', projectId: project.id })
+    await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [id] })
     return { ok: true, permanent }
   }
 
@@ -200,7 +207,7 @@ export default defineEventHandler(async (event) => {
     await db.update(projects).set({ updatedAt: Date.now() }).where(eq(projects.id, project.id))
     await tell()
     await fireChanges(event, project.id, task, patch)
-    await publishFromEvent(event, { type: 'board', projectId: project.id })
+    await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [id] })
     return fieldValues ? { ...updated, fieldValues } : updated
   }
 
@@ -245,6 +252,6 @@ export default defineEventHandler(async (event) => {
 
   await tell()
   await fireChanges(event, project.id, task, patch)
-  await publishFromEvent(event, { type: 'board', projectId: project.id })
+  await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [id] })
   return fieldValues ? { ...updated, fieldValues } : updated
 })
