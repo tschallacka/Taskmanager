@@ -5,38 +5,22 @@
 // them (a contact sees only what is marked for customers), and may change only
 // what that audience may change. Anything hidden from them is hidden from the
 // agent, and anything the app would refuse them is refused here.
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import { organization, projects, projectTasks } from '../db/schema'
 import { db } from '../db'
 import type { Project } from '../db/schema'
 import { isNarrowedReach } from './api-keys'
 import type { ApiKeyContext } from './api-keys'
-import { customerIdsOf, projectAccessFilter, sessionProjectFilter } from './auth-helpers'
+import { projectAccessFilter, sessionProjectFilter } from './auth-helpers'
 import type { Audience } from './auth-helpers'
-import { guestProjectIdsOf } from './guests'
 import { projectsOfCustomers } from './customerProjects'
+import { openBoardScope } from './workspaces'
 import { McpToolError } from './mcpToolKit'
 import { boardsGranting } from './connectTokenRules'
 
 /** Whether the key is cut down to one customer's boards, or to single boards and not to a whole workspace. */
 export function isNarrowedKey(context: Pick<ApiKeyContext, 'customerId' | 'reach'>): boolean {
   return isNarrowedReach(context.customerId, context.reach)
-}
-
-/**
- * The boards a person can open now: their own, those of the workspaces in memberTeamIds, those of their
- * customers, and the ones they are a guest on. The key's reach and the open-board list both start here.
- */
-export async function openBoardScope(userId: string, memberTeamIds: string[]) {
-  const customerIds = await customerIdsOf(userId)
-  const guestIds = await guestProjectIdsOf(userId)
-  const open = or(
-    memberTeamIds.length ? inArray(projects.teamId, memberTeamIds) : undefined,
-    and(eq(projects.userId, userId), isNull(projects.teamId)),
-    customerIds.length ? projectsOfCustomers(customerIds) : undefined,
-    guestIds.length ? inArray(projects.id, guestIds) : undefined
-  )!
-  return { open, customerIds, guestIds }
 }
 
 /**

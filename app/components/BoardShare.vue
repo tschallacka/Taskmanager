@@ -34,6 +34,8 @@ interface InviteAnswer { id: string, email: string, status: 'open' | 'awaiting_a
 const props = defineProps<{
   projectId: string
   projectName: string
+  /** The team the board is in; null for a personal board. */
+  teamId: string | null
   /** A customer's contact or a guest: they never see the team's own people. */
   outsideReader: boolean
   isPublic: boolean
@@ -44,7 +46,7 @@ const props = defineProps<{
 
 const toast = useToast()
 const { session } = useAuth()
-const { activeTeam } = useTeams()
+const { teams } = useTeams()
 const people = computed(() => boardPeople())
 
 const listing = ref<Listing | null>(null)
@@ -86,7 +88,7 @@ async function loadListing(full = true) {
 // ─── Invite by email (a customer contact) ──────────────────
 // The project is filed under a customer and an email invitation is made in one step (see
 // server/api/projects/[id]/customer-invite.post.ts). The input rule is tested in tests/project-customer-invite.test.ts.
-const { customers, refresh: refreshCustomers } = useCustomers()
+const { customers, refresh: refreshCustomers } = useTeamCustomers(computed(() => props.outsideReader ? null : props.teamId))
 const customerChoice = ref('')
 // The customer the project is filed under (its first one). The picker starts on it and returns to it after a link.
 const filedCustomerId = ref('')
@@ -138,8 +140,6 @@ async function inviteCustomer() {
     customerSending.value = false
   }
 }
-
-refreshCustomers().catch(() => {})
 
 // ─── Invite ────────────────────────────────────────────────
 
@@ -325,7 +325,7 @@ async function decide(invitation: Invitation, approve: boolean, note?: string) {
 }
 
 const mine = (invitation: Invitation) => invitation.invitedBy === session.value?.user.id
-const teamName = computed(() => activeTeam.value?.name ?? '')
+const teamName = computed(() => teams.value.find(team => team.id === props.teamId)?.name ?? '')
 
 function staffBadge(person: StaffPerson): string {
   if (person.isProjectOwner) return 'Owner'
@@ -353,6 +353,7 @@ watch(() => props.projectId, () => {
 watch(open, (isOpen) => {
   if (isOpen) {
     loadListing()
+    refreshCustomers().catch(() => {})
     boardWatch.load()
   }
 })

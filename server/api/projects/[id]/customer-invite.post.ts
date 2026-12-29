@@ -23,10 +23,7 @@ export default defineEventHandler(async (event) => {
     ;({ customer } = await requireCustomer(event, customerId, { manage: true }))
   } else {
     // A new customer is made under the project's team, by someone who manages the team's customers.
-    const staff = await requireOrgStaff(event, { manage: true })
-    if (staff.organizationId !== project.teamId) {
-      throw createError({ statusCode: 400, message: 'Switch to this project\'s team first.' })
-    }
+    await requireOrgStaff(event, { manage: true, organizationId: project.teamId })
     const now = Date.now()
     const [created] = await db.insert(customers).values({
       id: genId(),

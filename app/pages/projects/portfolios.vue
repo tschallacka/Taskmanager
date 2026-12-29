@@ -11,6 +11,9 @@ const { portfolios, loading, load, create, update, remove } = usePortfolios()
 const toast = useToast()
 
 onMounted(load)
+// Portfolios are the open workspace's own.
+const { activeTeamId } = useTeams()
+watch(activeTeamId, () => load().catch(() => {}))
 
 function fail(e: unknown, fallback: string) {
   toast.add({ title: errorMessage(e, fallback), icon: 'i-lucide-alert-triangle', color: 'error' })

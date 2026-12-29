@@ -171,33 +171,19 @@ const loadFailed = ref(false)
 // Why the board did not load, for the sentence the page shows (boardLoad.ts): a bad id, or the HTTP status of the failure.
 const loadInvalidId = ref(false)
 const loadFailStatus = ref<number | null>(null)
-// The team a board that will not open here belongs to, when the caller is in that team.
-const teamHint = ref<{ teamId: string, teamName: string } | null>(null)
-
-const { switchWorkspace, switchToBoard } = useWorkspace()
-// The board the workspace was last switched for (openBoard).
-let switchedFor: string | null = null
 
 async function openBoard(id: string): Promise<void> {
   loadFailed.value = false
   loadInvalidId.value = false
   loadFailStatus.value = null
-  teamHint.value = null
   try {
     await loadBoard(id)
   } catch (error) {
-    // Deleted in another tab, a board from a workspace this session no longer has, or a request that timed out:
+    // Deleted in another tab, a board this person may not open (any more), or a request that timed out:
     // the spinner must never stay. The sentence says which (boardLoadMessage).
     const failure = error as { statusCode?: number, status?: number } | null
-    // A link to a board in another workspace of this person opens it there, instead of asking them to switch first. Once per
-    // board, so a board that still does not open shows its sentence.
-    if ((failure?.statusCode ?? failure?.status) === 404 && switchedFor !== id) {
-      switchedFor = id
-      if (await switchToBoard(id).catch(() => false) && projectId.value === id) return openBoard(id)
-    }
     loadFailStatus.value = failure?.statusCode ?? failure?.status ?? null
     loadFailed.value = true
-    teamHint.value = await $fetch<{ teamId: string, teamName: string }>(`/api/projects/${id}/team-hint`).catch(() => null)
   }
 }
 
@@ -211,15 +197,6 @@ watch(projectId, (id) => {
   }
   openBoard(id)
 }, { immediate: true })
-
-// The board's team is one click away: switch the workspace to it and open the board.
-async function switchToHintTeam() {
-  const hint = teamHint.value
-  if (!hint) return
-  await setActiveTeam(hint.teamId)
-  await refreshProjects()
-  await openBoard(projectId.value)
-}
 
 // ─── Task panel ────────────────────────────────────────────
 
@@ -399,7 +376,7 @@ const taskCountTitle = computed(() => {
 
 // Only an organisation's boards can belong to a customer; a personal board has
 // nobody to share with.
-const { activeTeamId, setActiveTeam, teams } = useTeams()
+const { teams } = useTeams()
 // The team a board belongs to, for the top-bar crumb "Team › Project". Empty for a board with no team.
 const teamName = computed(() => {
   const id = activeProject.value?.teamId
@@ -415,7 +392,7 @@ const healthChip = computed(() => {
   const status = activeProject.value?.status
   return status ? HEALTH[status] : null
 })
-const { refresh: refreshProjects, boardMembers, boardWatching } = useProjects()
+const { boardMembers, boardWatching } = useProjects()
 // Who is on the board, for the avatars in the top bar: the members list, four shown and a count after. It comes with the
 // board answer (useProjects), so a visit makes no request of its own for it. A customer sees none.
 const boardPeople = computed(() => isCustomerView.value ? [] : boardMembers.value)
@@ -423,14 +400,17 @@ const boardPeople = computed(() => isCustomerView.value ? [] : boardMembers.valu
 watch(boardWatching, (value) => {
   boardWatch.watching.value = value
 }, { immediate: true })
-const { customers, ensureLoaded: ensureCustomers } = useCustomers()
+// The customers of the board's own team, whichever workspace is open. A board that is only read here offers no choice.
+const customerTeamId = computed(() => isCustomerView.value || isReadOnlyBoard.value ? null : activeProject.value?.teamId ?? null)
+const { customers, ensureLoaded: ensureCustomers } = useTeamCustomers(customerTeamId)
 const toast = useToast()
 
-const canPickCustomer = computed(() => Boolean(activeTeamId.value) && !isCustomerView.value)
+const canPickCustomer = computed(() => customerTeamId.value !== null)
 
-watch(canPickCustomer, (can) => {
-  if (can) ensureCustomers().catch(() => {})
-}, { immediate: true })
+// The list is read when the pointer or the focus reaches the menu, not on every visit to a board.
+function readCustomers() {
+  ensureCustomers().catch(() => {})
+}
 
 async function pickCustomer(customerId: string | null, customerName: string | null) {
   const project = activeProject.value
@@ -462,12 +442,9 @@ const customerMenu = computed(() => [
 // Otherwise, a crew's member, the breadcrumb names it without a link.
 const realBoardOpenable = computed(() => activeProject.value?.realBoard?.openable === true)
 
-// Opening the real board: a board in another workspace switches to it first, as the team switcher does.
 async function openRealBoard() {
   const real = activeProject.value?.realBoard
-  if (!real) return
-  if (real.teamId && real.teamId !== activeTeamId.value) await switchWorkspace(real.teamId)
-  await navigateTo(`/projects/${real.id}`)
+  if (real) await navigateTo(`/projects/${real.id}`)
 }
 
 // The shadow boards of a real board, one menu entry each. The list brings them (only the ones this person sees).
@@ -627,6 +604,7 @@ useSeoMeta({
           v-if="canPickCustomer"
           :items="customerMenu"
           :content="{ align: 'start' }"
+          @update:open="(open: boolean) => open && readCustomers()"
         >
           <UButton
             size="xs"
@@ -634,6 +612,7 @@ useSeoMeta({
             variant="soft"
             :icon="activeProject?.customerId ? 'i-lucide-building-2' : 'i-lucide-lock'"
             class="shrink-0"
+            @pointerenter="readCustomers"
           >
             {{ activeProject?.customerName ?? 'Team only' }}
           </UButton>
@@ -706,6 +685,7 @@ useSeoMeta({
           v-if="activeProject && !isReadOnlyBoard"
           :project-id="activeProject.id"
           :project-name="activeProject.name"
+          :team-id="activeProject.teamId ?? null"
           :outside-reader="isCustomerView"
           :is-public="activeProject.isPublic"
           :public-until="activeProject.publicUntil"
@@ -1079,16 +1059,8 @@ useSeoMeta({
           class="size-6 text-dimmed"
         />
         <p class="text-sm text-muted">
-          {{ teamHint ? `This board is in the team ${teamHint.teamName}.` : boardLoadMessage({ invalidId: loadInvalidId, status: loadFailStatus }) }}
+          {{ boardLoadMessage({ invalidId: loadInvalidId, status: loadFailStatus }) }}
         </p>
-        <UButton
-          v-if="teamHint"
-          :label="`Switch to ${teamHint.teamName} and open it`"
-          size="sm"
-          color="primary"
-          variant="soft"
-          @click="switchToHintTeam"
-        />
         <UButton
           v-if="!loadInvalidId"
           label="Try again"

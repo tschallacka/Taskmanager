@@ -2,6 +2,7 @@
 import { format } from 'date-fns'
 import { teamKeyFormOf, teamKeyFormValid, teamKeyPatchBody } from '../utils/teamKeyForm'
 import type { TeamKeyForm, TeamKeyReach } from '../utils/teamKeyForm'
+import { isInWorkspace } from '../utils/workspaceGroups'
 
 // The team's API keys, for owners and admins: every key that works in the team, and a form that
 // makes a key limited to the whole team, one customer or one board.
@@ -70,7 +71,7 @@ const creating = ref(false)
 const customerItems = computed(() => customers.value.map(c => ({ label: c.name, value: c.id })))
 // Only boards the team itself works on: a customer's contact never makes team keys.
 const boardItems = computed(() => projects.value
-  .filter(p => p.audience !== 'customer' && !p.archivedAt)
+  .filter(p => isInWorkspace(p, props.teamId) && !p.archivedAt)
   .map(p => ({ label: p.customerName ? `${p.name} (${p.customerName})` : p.name, value: p.id })))
 
 watch(reach, () => {

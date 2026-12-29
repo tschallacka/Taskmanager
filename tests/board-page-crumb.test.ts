@@ -10,7 +10,7 @@ import { join } from 'node:path'
 const page = readFileSync(join(process.cwd(), 'app', 'pages', 'projects', '[id].vue'), 'utf8')
 
 test('the team name is looked up in the team list by the board\'s team id', () => {
-  assert.match(page, /const \{ activeTeamId, setActiveTeam, teams \} = useTeams\(\)/)
+  assert.match(page, /const \{ teams \} = useTeams\(\)/)
   assert.match(page, /const teamName = computed\(\(\) => \{/)
   assert.match(page, /teams\.value\.find\(team => team\.id === id\)\?\.name \?\? null/)
 })

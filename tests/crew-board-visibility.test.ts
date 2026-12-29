@@ -136,14 +136,15 @@ test('a plain member of the real board\'s team gets 404 on the shadow board, its
 })
 
 test('the owner, the real board\'s admin and the crew\'s owner and admin open the shadow board, read-only where they are not the crew', async () => {
-  for (const [userId, teamId] of [[boss, realTeam], [realAdmin, realTeam]] as const) {
+  const read = await requireProject(eventOf(realAdmin, realTeam), shadowBoard)
+  assert.equal(read.id, shadowBoard)
+  assert.equal(read.readOnly, true)
+  // The crew's own team: its owner and admin, and the crew's own account, use the board as their own. The owner is in both
+  // teams, and which one is open makes no difference.
+  for (const [userId, teamId] of [[boss, crewTeam], [boss, realTeam], [crewTeamAdmin, crewTeam], [crewMember, crewTeam]] as const) {
     const opened = await requireProject(eventOf(userId, teamId), shadowBoard)
     assert.equal(opened.id, shadowBoard, userId)
-    assert.equal(opened.readOnly, true, userId)
-  }
-  // The crew's own team: its owner and admin, and the crew's own account, use the board as their own.
-  for (const [userId, teamId] of [[boss, crewTeam], [crewTeamAdmin, crewTeam], [crewMember, crewTeam]] as const) {
-    assert.equal((await requireProject(eventOf(userId, teamId), shadowBoard)).id, shadowBoard, userId)
+    assert.equal(opened.readOnly, false, userId)
   }
 })
 

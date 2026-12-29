@@ -49,8 +49,7 @@ For example, `#urgent invoice` finds tasks labelled urgent that mention an invoi
 
 ## What it searches
 
-The search reads the tasks and projects of the workspace you are in, so switch workspace with the team switcher to
-search another. It does not find:
+The search reads the tasks and projects of every board you can open, in all your workspaces. It does not find:
 
 - subtasks, which live inside their parent task;
 - tasks in the trash;

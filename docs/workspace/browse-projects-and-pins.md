@@ -5,12 +5,12 @@ topics: all projects, projects, pin, pinned boards, sidebar, archived, unarchive
 order: 50
 ---
 
-Two things help you get to a board quickly: **All projects**, which lists every project of your workspace, and
+Two things help you get to a board quickly: **All projects**, which lists every project you can open, and
 **pins**, which keep chosen boards at the top of the sidebar.
 
 ## All projects
 
-Open **All projects** in the sidebar. It lists the projects of the workspace you are in, newest change first.
+Open **All projects** in the sidebar. It lists the projects of every workspace you are in, newest change first.
 
 1. Type in **Find a project** to narrow the list. It matches on the project's name.
 2. Read the row: the project's name, a coloured dot when the project has a health status (green on track, orange at
@@ -18,8 +18,7 @@ Open **All projects** in the sidebar. It lists the projects of the workspace you
    it last changed, shown on wider screens).
 3. Click a row to open the board.
 
-**No projects match.** means your words match nothing. Check the workspace in the team switcher: the list is only
-the projects of the workspace you are in.
+**No projects match.** means your words match nothing among the projects you can open.
 
 The **Open** number here counts tasks not marked done. The count in the sidebar is a little different: it counts
 tasks that have not reached a finishing column of the board. The two can disagree, and neither is wrong.
@@ -45,8 +44,7 @@ A pin is a shortcut that belongs to you. Nobody else sees your pins, and pinning
 The board now shows under **Pinned**, above the project list. Each pinned board shows its name and where it lives:
 the team name, or **Personal Workspace**, and the customer's name when it has one.
 
-- Click a pinned board to open it. If it is in another workspace, Taskmanager switches to that workspace first, the
-  same way the team switcher does.
+- Click a pinned board to open it, in whichever workspace it is.
 - To remove it, hover the pinned board and click the unpin button, or open **Project options** on the project and
   choose **Unpin**.
 

@@ -12,6 +12,7 @@ import { mailEnabled, sendMail } from './mailer'
 import { eq } from 'drizzle-orm'
 import { admitsSignUp, ensureOwnerOrganization, invitationTokenFrom, isFirstUser } from '../utils/ownerOrganization'
 import { crewAccountLive, isCrewUser, isInvalidDomain } from '../utils/crewAccounts'
+import { startingTeamOf } from '../utils/workspaces'
 import { scrubMemberEmails } from '../utils/emailPrivacy'
 import { accountOfAddress, hasExtraAddresses, keepsSecondFactor, mainAddressForExtra } from '../utils/extraEmails'
 
@@ -200,6 +201,8 @@ export const auth = betterAuth({
           if (!(await crewAccountLive(session.userId))) {
             throw new APIError('FORBIDDEN', { message: 'This account is switched off.' })
           }
+          // A new browser opens on the person's team, not on an empty personal workspace.
+          return { data: { ...session, activeOrganizationId: await startingTeamOf(session.userId) } }
         }
       }
     },

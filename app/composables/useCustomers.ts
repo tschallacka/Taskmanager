@@ -30,6 +30,28 @@ const _customers = ref<Customer[]>([])
 const _canManage = ref(false)
 const _loadedFor = ref<string | null>(null)
 
+// The customers of each team a board was opened in, for the board's own controls.
+const _byTeam = ref<Record<string, Customer[]>>({})
+
+/** The customers of the team a board is in, whichever workspace is open. Empty for a board with no team. */
+export function useTeamCustomers(teamId: Ref<string | null>) {
+  const customers = computed(() => teamId.value ? _byTeam.value[teamId.value] ?? [] : [])
+
+  async function refresh() {
+    const team = teamId.value
+    if (!team) return
+    const res = await $fetch<{ customers: Customer[] }>('/api/customers', { query: { team } })
+    _byTeam.value = { ..._byTeam.value, [team]: res.customers }
+  }
+
+  /** Loads the list once per team; later calls are free. */
+  async function ensureLoaded() {
+    if (teamId.value && !_byTeam.value[teamId.value]) await refresh()
+  }
+
+  return { customers, refresh, ensureLoaded }
+}
+
 /** The active organisation's customers. Empty in the personal workspace. */
 export function useCustomers() {
   const { activeTeamId } = useTeams()

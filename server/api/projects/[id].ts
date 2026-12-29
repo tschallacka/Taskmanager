@@ -17,9 +17,9 @@ export default defineEventHandler(async (event) => {
   // A crew's shadow board goes by the crew rule alone (crew-board.delete.ts), never by the ordinary one: its forked
   // accounts and its files go with it. The owner, the coupled member, a team admin or the instance admin may.
   if (event.method === 'DELETE' && await crewBoardOf(id)) {
-    await crewShadowToDelete(event.context.session.user.id, id)
+    const shadow = await crewShadowToDelete(event.context.session.user.id, id)
     await deleteCrewBoard(id)
-    await publishFromEvent(event, { type: 'projects', projectId: id })
+    await publishFromEvent(event, { type: 'projects', projectId: id }, shadow)
     closeTopic(publicProjectTopic(id))
     return { ok: true }
   }
@@ -127,7 +127,7 @@ export default defineEventHandler(async (event) => {
   await db.delete(projects).where(eq(projects.id, id))
   removeTaskAttachments(tasks.map(t => t.id))
 
-  await publishFromEvent(event, { type: 'projects', projectId: id })
+  await publishFromEvent(event, { type: 'projects', projectId: id }, project)
   closeTopic(publicProjectTopic(id))
   return { ok: true }
 })

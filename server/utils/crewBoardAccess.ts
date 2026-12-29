@@ -98,18 +98,19 @@ export async function shadowBoardIdsOfTeam(teamId: string, userId: string): Prom
 }
 
 /**
- * The shadow board `projectId` as a team's staff may read it, or undefined when it is not one of theirs. The crew rule
- * is NOT applied here: the caller (requireProject) checks hiddenCrewShadows once, before it asks.
+ * The shadow board `projectId` as the staff of its real board may read it: `teamIds` are the teams the person is in.
+ * Undefined when it is not one of theirs. The crew rule is NOT applied here: the caller (requireProject) checks
+ * hiddenCrewShadows once, before it asks.
  */
-export async function shadowBoardForStaff(teamId: string | null, projectId: string): Promise<Project | undefined> {
-  if (!teamId) return undefined
+export async function shadowBoardForStaff(teamIds: string[], projectId: string): Promise<Project | undefined> {
+  if (!teamIds.length) return undefined
   const real = alias(projects, 'real_board')
   const [row] = await db
     .select({ shadow: projects })
     .from(crewBoards)
     .innerJoin(projects, eq(projects.id, crewBoards.shadowProjectId))
     .innerJoin(real, eq(real.id, crewBoards.projectId))
-    .where(and(eq(crewBoards.shadowProjectId, projectId), eq(real.teamId, teamId)))
+    .where(and(eq(crewBoards.shadowProjectId, projectId), inArray(real.teamId, teamIds)))
   return row?.shadow
 }
 

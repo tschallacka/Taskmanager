@@ -2,14 +2,15 @@ import { db } from '../db'
 import { projects, projectTasks } from '../db/schema'
 import { and, eq, asc, desc, gt, inArray, isNull, or } from 'drizzle-orm'
 import { askedTaskIds } from '../utils/boardRows'
-import { getProjectAccessFilter } from '../utils/projects'
-import { audienceFor, getUserActiveTeamId } from '../utils/auth-helpers'
-import { memberTeamsOf, realNeighbourIsOpenable, treeNeighbours } from '../utils/boardTree'
+import { boardAccessOf } from '../utils/projects'
+import { audienceByMembership } from '#shared/utils/projectAudience'
+import { realNeighbourIsOpenable, treeNeighbours } from '../utils/boardTree'
 
 // Flat task list across every accessible project — powers global search and
 // deep links into boards without loading each board first.
 export default defineEventHandler(async (event) => {
-  const filter = await getProjectAccessFilter(event)
+  const userId = event.context.session.user.id
+  const { filter, memberTeams } = await boardAccessOf(userId)
   const visibleProjects = await db
     .select({ id: projects.id, userId: projects.userId, teamId: projects.teamId })
     .from(projects)
@@ -19,15 +20,12 @@ export default defineEventHandler(async (event) => {
 
   // A contact searches only what was shared with them; on the team's own
   // boards every task is theirs to find.
-  const userId = event.context.session.user.id
-  const teamId = await getUserActiveTeamId(event)
   // The crew shadow boards the list adds for the real board's staff are read as staff, as on the board page. The real
   // boards the list shows beside a crew's shadow are label rows only, so their tasks are never served here.
   // A crew's shadow board the person may not see (hiddenCrewShadows) is not searched either: the same rule as the list.
   const found = await treeNeighbours(userId, visibleProjects.map(p => p.id))
   const listed = visibleProjects.filter(p => !found.hidden.has(p.id))
   // A real board the list shows as an ordinary row (the person belongs to its workspace) is searched too; a label row is not.
-  const memberTeams = await memberTeamsOf(userId)
   const candidateIds = [...found.shadowIds, ...found.realIds]
   const candidateRows = candidateIds.length
     ? await db.select({ id: projects.id, userId: projects.userId, teamId: projects.teamId }).from(projects).where(inArray(projects.id, candidateIds))
@@ -37,7 +35,7 @@ export default defineEventHandler(async (event) => {
   const allProjects = [...listed, ...neighbourRows]
   if (!allProjects.length) return []
   const staffProjectIds = allProjects
-    .filter(p => neighbourIds.has(p.id) || audienceFor(userId, teamId, p) === 'staff')
+    .filter(p => neighbourIds.has(p.id) || audienceByMembership(userId, memberTeams, p) === 'staff')
     .map(p => p.id)
 
   // `?fields=counts` is the slim mode the sidebar uses for its open-task counts (Speed, card mwibpggp): the same rows and the same

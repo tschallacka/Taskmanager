@@ -46,7 +46,6 @@ const base = computed(() => `/api/projects/${props.projectId}/members`)
 const personal = ref(false)
 // The teams this person is in, and the one a new team project goes into (the first unless one is picked).
 const { teams, setActiveTeam } = useTeams()
-const { refresh: refreshProjects } = useProjects()
 const pickedTeam = ref('')
 const teamForNew = computed(() => pickedTeam.value || teams.value[0]?.id || '')
 const startingTeamProject = ref(false)
@@ -124,7 +123,6 @@ async function startTeamProject() {
   startingTeamProject.value = true
   try {
     await setActiveTeam(teamForNew.value)
-    await refreshProjects()
     await navigateTo('/projects?new=1')
   } finally {
     startingTeamProject.value = false

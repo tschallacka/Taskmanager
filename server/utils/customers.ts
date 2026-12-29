@@ -3,24 +3,24 @@ import { createHash, randomBytes } from 'crypto'
 import { and, eq } from 'drizzle-orm'
 import { db } from '../db'
 import { customers, member } from '../db/schema'
-import { getUserActiveTeamId } from './auth-helpers'
+import { getUserActiveTeamId, isTeamMember } from './auth-helpers'
 
 const MANAGER_ROLES = ['owner', 'admin']
 
 /**
- * The caller's active organisation and their role in it, 403 without one.
- * Customers are managed from the organisation, never from a personal workspace.
+ * An organisation and the caller's role in it: the one named, else the one that is open. 403 without one, and for
+ * someone who is not in it. Customers belong to an organisation, never to a personal workspace.
  * With `manage`, only owners and admins pass.
  */
-export async function requireOrgStaff(event: H3Event, options: { manage?: boolean } = {}) {
-  const organizationId = await getUserActiveTeamId(event)
+export async function requireOrgStaff(event: H3Event, options: { manage?: boolean, organizationId?: string } = {}) {
+  const organizationId = options.organizationId ?? await getUserActiveTeamId(event)
   if (!organizationId) throw createError({ statusCode: 403, message: 'Switch to an organisation first' })
 
   const [membership] = await db
     .select({ role: member.role })
     .from(member)
     .where(and(eq(member.organizationId, organizationId), eq(member.userId, event.context.session.user.id)))
-  if (!membership) throw createError({ statusCode: 403, message: 'Switch to an organisation first' })
+  if (!membership) throw createError({ statusCode: 403, message: 'You are not in that organisation' })
 
   const canManage = membership.role.split(',').some(role => MANAGER_ROLES.includes(role))
   if (options.manage && !canManage) {
@@ -29,14 +29,13 @@ export async function requireOrgStaff(event: H3Event, options: { manage?: boolea
   return { organizationId, canManage }
 }
 
-/** A customer of the caller's active organisation, 404 otherwise. */
+/** A customer of an organisation the caller is in, 404 otherwise: somebody else's is not told apart from none. */
 export async function requireCustomer(event: H3Event, customerId: string, options: { manage?: boolean } = {}) {
-  const staff = await requireOrgStaff(event, options)
-  const [customer] = await db
-    .select()
-    .from(customers)
-    .where(and(eq(customers.id, customerId), eq(customers.organizationId, staff.organizationId)))
-  if (!customer) throw createError({ statusCode: 404, message: 'Customer not found' })
+  const [customer] = await db.select().from(customers).where(eq(customers.id, customerId))
+  if (!customer || !(await isTeamMember(event.context.session.user.id, customer.organizationId))) {
+    throw createError({ statusCode: 404, message: 'Customer not found' })
+  }
+  const staff = await requireOrgStaff(event, { ...options, organizationId: customer.organizationId })
   return { customer, ...staff }
 }
 

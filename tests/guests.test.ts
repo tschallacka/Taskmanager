@@ -15,7 +15,9 @@ const { member, notifications, organization, projectColumns, projectGuestInvitat
 const guests = await import('../server/utils/guests')
 const invites = await import('../server/utils/guestInvites')
 const { lookupAddressedInvitation, isLiveAddressedInvitation } = await import('../server/utils/invitations')
-const { audienceFor, sessionProjectFilter, taskVisibilityFilter } = await import('../server/utils/auth-helpers')
+const { taskVisibilityFilter } = await import('../server/utils/auth-helpers')
+const { boardAccessOf } = await import('../server/utils/projects')
+const { audienceByMembership } = await import('../shared/utils/projectAudience')
 const { projectPeople } = await import('../server/utils/people')
 const { boardFilter } = await import('../server/utils/mcpAccess')
 
@@ -89,19 +91,16 @@ test('a domain and an address are normalised, and only the domain itself matches
   assert.equal(guests.emailInDomain('a@shop.com', null), false)
 })
 
-test('a guest reaches the board from the personal workspace, as an outside reader', async () => {
-  const reach = async (userId: string, teamId: string | null) => {
-    const filter = sessionProjectFilter(userId, teamId, [], await guests.guestProjectIdsOf(userId))
-    return (await db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, board), filter))).length
+test('a guest reaches the board, as an outside reader', async () => {
+  const reach = async (userId: string) => {
+    const { filter, memberTeams } = await boardAccessOf(userId)
+    const rows = await db.select().from(projects).where(and(eq(projects.id, board), filter))
+    return rows.map(row => audienceByMembership(userId, memberTeams, row))
   }
-  assert.equal(await reach(manager, null), 1)
-  assert.equal(await reach(editor, null), 1)
-  assert.equal(await reach(stranger, null), 0)
-  // Inside a team workspace a guest of another board sees only that team's boards.
-  assert.equal(await reach(manager, id('other-team')), 0)
-
-  assert.equal(audienceFor(manager, null, { userId: owner, teamId: team }), 'customer')
-  assert.equal(audienceFor(owner, team, { userId: owner, teamId: team }), 'staff')
+  assert.deepEqual(await reach(manager), ['customer'])
+  assert.deepEqual(await reach(editor), ['customer'])
+  assert.deepEqual(await reach(owner), ['staff'])
+  assert.deepEqual(await reach(stranger), [])
 
   // What an outside reader may read: the shared task, not the private one.
   const visible = await db.select({ id: projectTasks.id }).from(projectTasks)

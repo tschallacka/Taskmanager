@@ -2,61 +2,52 @@ import type { H3Event } from 'h3'
 import { db } from '../db'
 import { projects, projectColumns, projectTasks, user } from '../db/schema'
 import { eq, and, asc, isNull } from 'drizzle-orm'
-import { audienceFor, customerIdsOf, getUserActiveTeamId, sessionProjectFilter } from './auth-helpers'
+import { audienceByMembership } from '#shared/utils/projectAudience'
 import type { Audience } from './auth-helpers'
-import { guestProjectIdsOf } from './guests'
 import { shadowBoardForStaff } from './crewBoardAccess'
-import { hiddenCrewShadows } from './boardTree'
+import { hiddenCrewShadows, memberTeamsOf } from './boardTree'
+import { openBoardScope } from './workspaces'
 
 export function genId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2)
 }
 
-// Active team's projects, or own team-less projects in the personal workspace
-// — plus, there, the projects of the customers the user logs in for. The base
-// filter lives in auth-helpers so the MCP server, which authenticates with an
-// API key instead of a session, applies it too.
-export async function getProjectAccessFilter(event: H3Event) {
-  const userId = event.context.session.user.id
-  const teamId = await getUserActiveTeamId(event)
-  return sessionProjectFilter(
-    userId,
-    teamId,
-    teamId ? [] : await customerIdsOf(userId),
-    teamId ? [] : await guestProjectIdsOf(userId)
-  )
+/**
+ * The boards the signed-in person may open, and the teams they are in: every board of those teams, their own, and the
+ * ones shared with them as a customer's contact or a guest. Which workspace is open has no say in it: a workspace is a
+ * permission, not a place to be. The teams also decide how they read each board (audienceByMembership).
+ */
+export async function boardAccessOf(userId: string) {
+  const memberTeams = await memberTeamsOf(userId)
+  const { open } = await openBoardScope(userId, [...memberTeams])
+  return { filter: open, memberTeams }
 }
 
-/** The caller's relation to a project they reached through the filter above. */
-async function audienceOf(event: H3Event, project: { userId: string, teamId: string | null }): Promise<Audience> {
-  return audienceFor(event.context.session.user.id, await getUserActiveTeamId(event), project)
-}
-
-// Resolves a project the caller may access, 404 otherwise. Column and task
 // Resolves a project the caller may access, 404 otherwise. Column and task
 // endpoints funnel through here so a foreign id never leaks workspace data.
 //
-// One more way in: the staff of a real board may READ the shadow board its crew keeps in another
-// team. That board comes back as `readOnly`, and every request that is not a read is refused here,
+// One more way in: the staff of a real board may READ the shadow board its crew keeps in a team they
+// are not in. That board comes back as `readOnly`, and every request that is not a read is refused here,
 // for every endpoint at once. A customer has no team, so never reaches it.
 //
 // `instanceAdminMayWrite`: the one route that lets the instance admin change a crew's shadow board on top of reading it:
 // loading a backup into it (POST /api/projects/:id/import). Every other write still stops here.
 export async function requireProject(event: H3Event, projectId: string, options: { instanceAdminMayWrite?: boolean } = {}) {
-  const filter = await getProjectAccessFilter(event)
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(and(eq(projects.id, projectId), filter))
+  const userId = event.context.session.user.id
+  const { filter, memberTeams } = await boardAccessOf(userId)
+  const [[project], hidden] = await Promise.all([
+    db.select().from(projects).where(and(eq(projects.id, projectId), filter)),
+    // A crew shadow the person may not see is not found by id either, as in the list (hiddenCrewShadows).
+    hiddenCrewShadows(userId, [projectId])
+  ])
+  if (project && !hidden.has(project.id)) {
+    return { ...project, audience: audienceByMembership(userId, memberTeams, project) as Audience, readOnly: false }
+  }
 
-  // A crew shadow the person may not see is not found by id either, as in the list (hiddenCrewShadows).
-  const hidden = await hiddenCrewShadows(event.context.session.user.id, [projectId])
-  if (project && !hidden.has(project.id)) return { ...project, audience: await audienceOf(event, project), readOnly: false }
-
-  const shadow = hidden.has(projectId) ? null : await shadowBoardForStaff(await getUserActiveTeamId(event), projectId)
+  const shadow = hidden.has(projectId) ? null : await shadowBoardForStaff([...memberTeams], projectId)
   if (!shadow) throw createError({ statusCode: 404, message: 'Project not found' })
   if (!['GET', 'HEAD'].includes(event.method)) {
-    if (options.instanceAdminMayWrite && (await isInstanceAdminUser(event.context.session.user.id))) {
+    if (options.instanceAdminMayWrite && (await isInstanceAdminUser(userId))) {
       return { ...shadow, audience: 'staff' as Audience, readOnly: false }
     }
     throw createError({ statusCode: 403, message: 'This is a crew board. You can read it, not change it.' })

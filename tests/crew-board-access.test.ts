@@ -25,6 +25,7 @@ const id = (name: string) => `tca-${tag}-${name}`
 const now = Date.now()
 
 const boss = id('boss')
+const realAdmin = id('real-admin') // an admin of the real board's team only
 const crewMember = id('crew-member')
 const stranger = id('stranger')
 const realTeam = id('real-team')
@@ -46,12 +47,13 @@ let shadowBoard = ''
 
 before(async () => {
   const at = new Date()
-  await db.insert(user).values([boss, crewMember, stranger].map(u => ({ id: u, name: u, email: `${u}@arnotes.test`, emailVerified: true, createdAt: at, updatedAt: at })))
+  await db.insert(user).values([boss, realAdmin, crewMember, stranger].map(u => ({ id: u, name: u, email: `${u}@arnotes.test`, emailVerified: true, createdAt: at, updatedAt: at })))
   await db.insert(organization).values([realTeam, crewTeam].map(t => ({ id: t, name: t, slug: t, createdAt: at })))
   await db.insert(member).values([
     { id: id('m1'), organizationId: realTeam, userId: boss, role: 'owner', createdAt: at },
     { id: id('m2'), organizationId: crewTeam, userId: boss, role: 'owner', createdAt: at },
-    { id: id('m3'), organizationId: crewTeam, userId: crewMember, role: 'member', createdAt: at }
+    { id: id('m3'), organizationId: crewTeam, userId: crewMember, role: 'member', createdAt: at },
+    { id: id('m4'), organizationId: realTeam, userId: realAdmin, role: 'admin', createdAt: at }
   ])
   await db.insert(crews).values({ id: crewId, slug: `tca-${tag}`, name: 'Access crew', teamId: crewTeam, createdBy: boss, createdAt: now })
   await db.update(user).set({ crewId }).where(eq(user.id, crewMember))
@@ -71,7 +73,7 @@ after(async () => {
   const shadows = await db.select({ id: projects.id }).from(projects).where(eq(projects.teamId, crewTeam))
   await db.delete(projects).where(inArray(projects.id, [...shadows.map(s => s.id), realBoard, otherBoard]))
   await db.delete(organization).where(inArray(organization.id, [realTeam, crewTeam]))
-  await db.delete(user).where(inArray(user.id, [boss, crewMember, stranger]))
+  await db.delete(user).where(inArray(user.id, [boss, realAdmin, crewMember, stranger]))
   await db.$client.end()
 })
 
@@ -141,37 +143,43 @@ test('a write on the real board with the key of a crew member is refused: the re
 const eventOf = (userId: string, activeTeamId: string | null, method = 'GET') =>
   ({ method, context: { session: { user: { id: userId }, session: { activeOrganizationId: activeTeamId } } } }) as unknown as Parameters<typeof requireProject>[0]
 
-test('the staff of the real board open its shadow board, read-only and as staff', async () => {
-  const opened = await requireProject(eventOf(boss, realTeam), shadowBoard)
+test('the staff of the real board who are not in the crew\'s team open its shadow board, read-only and as staff', async () => {
+  const opened = await requireProject(eventOf(realAdmin, realTeam), shadowBoard)
   assert.equal(opened.id, shadowBoard)
   assert.equal(opened.readOnly, true)
   assert.equal(opened.audience, 'staff')
 })
 
+test('someone in both teams works on the shadow board as on any board of theirs, whichever team is open', async () => {
+  for (const open of [realTeam, crewTeam, null]) {
+    assert.equal((await requireProject(eventOf(boss, open, 'POST'), shadowBoard)).readOnly, false)
+  }
+})
+
 test('every request that is not a read is refused on a shadow board', async () => {
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-    await assert.rejects(requireProject(eventOf(boss, realTeam, method), shadowBoard), (e: { statusCode?: number }) => e.statusCode === 403, method)
+    await assert.rejects(requireProject(eventOf(realAdmin, realTeam, method), shadowBoard), (e: { statusCode?: number }) => e.statusCode === 403, method)
   }
 })
 
 test('the instance admin may load a backup into a shadow board: only where the route asks for it, and only for the admin', async () => {
   const refused = (e: { statusCode?: number }) => e.statusCode === 403
-  // A team owner who is not the instance admin is refused even where the import route asks for the exception.
-  await assert.rejects(requireProject(eventOf(boss, realTeam, 'POST'), shadowBoard, { instanceAdminMayWrite: true }), refused)
-  await db.update(user).set({ isInstanceAdmin: true }).where(eq(user.id, boss))
+  // A team admin who is not the instance admin is refused even where the import route asks for the exception.
+  await assert.rejects(requireProject(eventOf(realAdmin, realTeam, 'POST'), shadowBoard, { instanceAdminMayWrite: true }), refused)
+  await db.update(user).set({ isInstanceAdmin: true }).where(eq(user.id, realAdmin))
   try {
-    const opened = await requireProject(eventOf(boss, realTeam, 'POST'), shadowBoard, { instanceAdminMayWrite: true })
+    const opened = await requireProject(eventOf(realAdmin, realTeam, 'POST'), shadowBoard, { instanceAdminMayWrite: true })
     assert.equal(opened.id, shadowBoard)
     assert.equal(opened.readOnly, false)
     assert.equal(opened.audience, 'staff')
     // Every other route stays closed to the admin too: without the option nothing changes.
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      await assert.rejects(requireProject(eventOf(boss, realTeam, method), shadowBoard), refused, method)
+      await assert.rejects(requireProject(eventOf(realAdmin, realTeam, method), shadowBoard), refused, method)
     }
     // And reading stays read-only.
-    assert.equal((await requireProject(eventOf(boss, realTeam), shadowBoard, { instanceAdminMayWrite: true })).readOnly, true)
+    assert.equal((await requireProject(eventOf(realAdmin, realTeam), shadowBoard, { instanceAdminMayWrite: true })).readOnly, true)
   } finally {
-    await db.update(user).set({ isInstanceAdmin: false }).where(eq(user.id, boss))
+    await db.update(user).set({ isInstanceAdmin: false }).where(eq(user.id, realAdmin))
   }
 })
 
@@ -188,8 +196,8 @@ test('nobody else reaches a shadow board: not another team, not a person with no
   await assert.rejects(requireProject(eventOf(stranger, realTeam), shadowBoard), notFound)
   // The crew's own team is not the real board's team: its members use the normal path, full access.
   assert.equal((await requireProject(eventOf(crewMember, crewTeam, 'POST'), shadowBoard)).readOnly, false)
-  assert.equal(await shadowBoardForStaff(realTeam, otherBoard), undefined)
-  assert.equal(await shadowBoardForStaff(null, shadowBoard), undefined)
+  assert.equal(await shadowBoardForStaff([realTeam], otherBoard), undefined)
+  assert.equal(await shadowBoardForStaff([], shadowBoard), undefined)
 })
 
 test('files of a shadow board are served to the staff of the real board, and to nobody outside', async () => {

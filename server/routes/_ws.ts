@@ -11,9 +11,7 @@ import { customerTopic, guestTopic, subscribePeer, unsubscribePeer, userTopic, w
 import { customerIdsOf } from '../utils/auth-helpers'
 import { guestProjectIdsOf } from '../utils/guests'
 import { findPublicProject } from '../utils/publicAccess'
-import { db } from '../db'
-import { member } from '../db/schema'
-import { and, eq } from 'drizzle-orm'
+import { memberTeamsOf } from '../utils/boardTree'
 
 const UNAUTHORIZED = 4401
 const NOT_SHARED = 4404
@@ -25,17 +23,19 @@ function headersOf(peer: { request?: { headers?: unknown } }): Headers {
 }
 
 /**
- * The active team, verified the same way the HTTP helpers verify it: a stale
- * `activeOrganizationId` on a session whose membership is gone must not become a
- * subscription to that team's events.
+ * Everything a person can open, as topics: their own boards, every team they are in, the customers they log in for, the
+ * boards they are a guest on, and their own channel for what is addressed to them and no one else. The list on screen
+ * holds all of it (GET /api/projects), so the news does too, whichever workspace is open.
  */
-async function activeTeamId(userId: string, sessionTeamId: string | null | undefined): Promise<string | null> {
-  if (!sessionTeamId) return null
-  const [membership] = await db
-    .select({ id: member.id })
-    .from(member)
-    .where(and(eq(member.organizationId, sessionTeamId), eq(member.userId, userId)))
-  return membership ? sessionTeamId : null
+async function topicsOf(userId: string): Promise<string[]> {
+  const [teams, customers, guestBoards] = await Promise.all([memberTeamsOf(userId), customerIdsOf(userId), guestProjectIdsOf(userId)])
+  return [
+    userTopic(userId),
+    workspaceTopic(userId, null),
+    ...[...teams].map(teamId => workspaceTopic(userId, teamId)),
+    ...customers.map(customerTopic),
+    ...guestBoards.map(guestTopic)
+  ]
 }
 
 /**
@@ -79,15 +79,7 @@ export default defineWebSocketHandler({
       return
     }
 
-    const teamId = await activeTeamId(session.user.id, session.session?.activeOrganizationId)
-
-    // The personal workspace is also where a customer contact reads their
-    // customers' boards, so it follows those customers too.
-    const customerTopics = teamId ? [] : (await customerIdsOf(session.user.id)).map(customerTopic)
-    // And the boards they were let onto as a guest.
-    const guestTopics = teamId ? [] : (await guestProjectIdsOf(session.user.id)).map(guestTopic)
-    // Their own channel as well, for what is addressed to them and no one else.
-    subscribePeer(peer, [workspaceTopic(session.user.id, teamId), userTopic(session.user.id), ...customerTopics, ...guestTopics], clientId, session.user.id)
+    subscribePeer(peer, await topicsOf(session.user.id), clientId, session.user.id)
     peer.send(JSON.stringify({ type: 'ready' }))
   },
 

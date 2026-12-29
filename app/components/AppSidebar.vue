@@ -86,7 +86,6 @@ async function newProject() {
 // The rail has no project list, so the pins load here.
 const { pins, pinsLoaded, loadPins } = usePins()
 const { projects } = useProjects()
-const { switchWorkspace } = useWorkspace()
 onMounted(() => {
   if (!pinsLoaded.value) loadPins().catch(() => {})
 })
@@ -103,10 +102,8 @@ const railPins = computed(() => pins.value.slice(0, 8).map((pin) => {
   }
 }))
 
-// A pin in another workspace switches to it first, as the pinned rows of the list do.
-async function openRailPin(pin: { projectId: string, teamId: string | null }) {
-  await switchWorkspace(pin.teamId)
-  await navigateTo(`/projects/${pin.projectId}`)
+function openRailPin(pin: { projectId: string }) {
+  return navigateTo(`/projects/${pin.projectId}`)
 }
 
 const route = useRoute()

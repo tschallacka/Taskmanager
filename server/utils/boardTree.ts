@@ -6,7 +6,7 @@
 //
 // A crew's shadow board is seen only by the crew's owner, by the owners and admins of the team it lives in, and by the
 // crew's own accounts (hiddenCrewShadows). The list and the search both drop the shadows a person may not see.
-// Two kinds of board join a person's list beside the boards of their active workspace:
+// Two kinds of board join a person's list beside the boards of the workspaces they are in:
 //   - a shadow board of a real board in the list, when the person may see it (the rule above);
 //   - the real board of a shadow in the list, when the person is in the shadow's team (the crew's own members see
 //     the real board nested over the shadow as a label row only: it opens nothing and its tasks are not served.
@@ -52,7 +52,7 @@ export interface CrewShadowRef {
 
 /**
  * The real board of a shadow, as the breadcrumb needs it. `openable` says whether this person belongs to the real
- * board's workspace and can open it there (after a workspace switch); a crew's member who is not in that workspace
+ * board's workspace and can open it; a crew's member who is not in that workspace
  * gets the name only.
  */
 export interface RealBoardRef extends BoardRef {
@@ -235,13 +235,13 @@ export async function isCrewShadow(projectId: string): Promise<boolean> {
 
 /**
  * Whether a real board that a crew's shadow leads to is an ordinary row in the list (the person belongs to its
- * workspace, so the row opens it after a switch) or a read-only label row (anyone else: a crew member).
+ * workspace, so the row opens it) or a read-only label row (anyone else: a crew member).
  */
 export function realNeighbourIsOpenable(teamId: string | null, memberTeams: Set<string>): boolean {
   return teamId !== null && memberTeams.has(teamId)
 }
 
-/** The workspaces a person belongs to: the ones they can open a board of after a switch. */
+/** The teams a person belongs to: they may open every board of these. */
 export async function memberTeamsOf(userId: string): Promise<Set<string>> {
   const rows = await db.select({ teamId: member.organizationId }).from(member).where(eq(member.userId, userId))
   return new Set(rows.map(row => row.teamId))

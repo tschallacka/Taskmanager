@@ -1,11 +1,14 @@
 <script setup lang="ts">
-// A checklist of the workspace's projects, for linking them to a goal or a
-// portfolio. Only projects the person works on as staff are offered: a customer's
-// contact cannot put a project in one.
+// A checklist of the open workspace's projects, for linking them to a goal or a
+// portfolio, which belong to that workspace too. Only projects the person works on
+// as staff are offered: a customer's contact cannot put a project in one.
+import { isInWorkspace } from '~/utils/workspaceGroups'
+
 const model = defineModel<string[]>({ required: true })
 const { projects } = useProjects()
+const { activeTeamId } = useTeams()
 
-const choices = computed(() => projects.value.filter(project => project.audience !== 'customer'))
+const choices = computed(() => projects.value.filter(project => isInWorkspace(project, activeTeamId.value)))
 
 function toggle(id: string) {
   model.value = model.value.includes(id) ? model.value.filter(other => other !== id) : [...model.value, id]
