@@ -151,7 +151,8 @@ const tabsMaskStyle = computed(() => {
   const mask = `linear-gradient(to right, ${start}, ${end})`
   return { maskImage: mask, WebkitMaskImage: mask }
 })
-watch(visibleViews, () => nextTick(updateTabCues))
+// Measured with the next frame, which lays the page out anyway: right after the change it would be laid out twice.
+watch(visibleViews, () => requestAnimationFrame(updateTabCues))
 // The Filter's assignee rows: everyone the board's tasks can be assigned to, and the name the Filter button shows.
 const assignablePeople = computed(() => projectPeople())
 const assigneeFilterLabel = computed(() => {
@@ -160,12 +161,16 @@ const assigneeFilterLabel = computed(() => {
   const person = assignablePeople.value.find(p => p.id === assigneeFilter.value)
   return person ? personLabel(person) : 'Assignee'
 })
+// The observer reports the row's first size too, after the browser has laid the page out. Measuring in onMounted made it lay out
+// the whole board once more, before anything was on screen.
+let tabsSize: ResizeObserver | null = null
 onMounted(() => {
   restoreCompactCards()
-  updateTabCues()
-  window.addEventListener('resize', updateTabCues)
+  if (!tabsEl.value) return
+  tabsSize = new ResizeObserver(updateTabCues)
+  tabsSize.observe(tabsEl.value)
 })
-onBeforeUnmount(() => window.removeEventListener('resize', updateTabCues))
+onBeforeUnmount(() => tabsSize?.disconnect())
 
 const loadFailed = ref(false)
 // Why the board did not load, for the sentence the page shows (boardLoad.ts): a bad id, or the HTTP status of the failure.
@@ -570,7 +575,7 @@ useSeoMeta({
           {{ activeProject?.name ?? 'Board' }}
         </button>
 
-        <UDropdownMenu
+        <OnDemandMenu
           v-if="activeProject?.shadows?.length"
           :items="shadowMenu"
           :content="{ align: 'start' }"
@@ -585,7 +590,7 @@ useSeoMeta({
           >
             Shadow boards ({{ activeProject.shadows.length }})
           </UButton>
-        </UDropdownMenu>
+        </OnDemandMenu>
 
         <span
           v-if="healthChip"
@@ -600,7 +605,7 @@ useSeoMeta({
           {{ healthChip.label }}
         </span>
 
-        <UDropdownMenu
+        <OnDemandMenu
           v-if="canPickCustomer"
           :items="customerMenu"
           :content="{ align: 'start' }"
@@ -616,7 +621,7 @@ useSeoMeta({
           >
             {{ activeProject?.customerName ?? 'Team only' }}
           </UButton>
-        </UDropdownMenu>
+        </OnDemandMenu>
         <UBadge
           v-else-if="activeProject?.customerName"
           size="sm"
@@ -703,7 +708,7 @@ useSeoMeta({
           </template>
         </BoardShare>
 
-        <UDropdownMenu
+        <OnDemandMenu
           v-if="!isCustomerView"
           :items="projectMenu"
         >
@@ -714,7 +719,7 @@ useSeoMeta({
             variant="ghost"
             aria-label="Project options"
           />
-        </UDropdownMenu>
+        </OnDemandMenu>
       </div>
     </Teleport>
 
@@ -759,7 +764,7 @@ useSeoMeta({
           v-for="v in primaryViews"
           :key="v.key"
         >
-          <UDropdownMenu
+          <OnDemandMenu
             v-if="v.key === 'office' && linkedCrews.length > 1"
             :items="officeCrewItems"
           >
@@ -773,7 +778,7 @@ useSeoMeta({
               {{ v.label }}
               <span class="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-primary opacity-0" />
             </button>
-          </UDropdownMenu>
+          </OnDemandMenu>
           <button
             v-else
             class="relative flex shrink-0 items-center gap-1.5 px-2.5 py-2 text-sm transition-colors"
@@ -793,7 +798,7 @@ useSeoMeta({
           </button>
         </template>
         <!-- The other views: Overview, Messages, Time, Files and Office sit under More, so the row stays one line. -->
-        <UDropdownMenu
+        <OnDemandMenu
           v-if="moreItems.length"
           :items="moreItems"
         >
@@ -814,7 +819,7 @@ useSeoMeta({
               :class="moreViews.some(v => v.key === view) ? 'opacity-100' : 'opacity-0'"
             />
           </button>
-        </UDropdownMenu>
+        </OnDemandMenu>
         <HelpHint
           v-if="moreViews.some(v => v.key === 'office')"
           page="agents/office-view"

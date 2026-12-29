@@ -427,7 +427,7 @@ watch(() => [props.projectId, adminOnThisBoard.value], ([, isAdmin]) => {
       >{{ waitingCount }}</span>
     </UButton>
 
-    <UModal
+    <OnDemandModal
       v-model:open="open"
       :title="`Share ${projectName}`"
       description="Choose who can see this board."
@@ -929,6 +929,6 @@ watch(() => [props.projectId, adminOnThisBoard.value], ([, isAdmin]) => {
           />
         </div>
       </template>
-    </UModal>
+    </OnDemandModal>
   </div>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rememberSignedIn } from '~/utils/earlyFetch'
 import { loginMode } from '~/utils/loginMode'
 import { lockedEmailFromQuery } from '~/utils/lockedEmail'
 import { privacyConsentToShow } from '#shared/utils/legalLinks'
@@ -56,6 +57,8 @@ const privacyPublished = computed(() => privacyConsentToShow(legalPublished.valu
 // settings are seeded by plugins that only run once, and they need the fresh
 // session.
 async function finish() {
+  // The page that opens next asks for its data at once (app/spa-loading-template.html).
+  rememberSignedIn(true)
   await navigateTo(returnTo.value, { external: true })
 }
 

@@ -11,7 +11,7 @@ const meta = read('ListRowMeta.vue')
 
 test('the assignee cell opens a menu of the board people, with Unassigned, and saves through updateTask', () => {
   assert.match(meta, /data-list-assign\b/, 'the assignee cell is a button the menu opens from')
-  assert.match(meta, /<UDropdownMenu\s+:items="assignItems"/)
+  assert.match(meta, /<OnDemandMenu\s+:items="assignItems"/)
   assert.match(meta, /boardPeople\(\)\.map\(person =>/, 'the menu lists the people the board can assign')
   assert.match(meta, /\{ label: 'Unassigned'/)
   assert.match(meta, /saveCell\(\{ assigneeId: person\.id \}/)

@@ -57,7 +57,7 @@ test('the auth client takes an early answer for a GET only', async () => {
 })
 
 // Runs the template's early script as the browser would, and gives back what it asked for.
-function askedOn(pathname: string, signedIn = true): string[] {
+function askedOn(pathname: string, signedIn = true, answer: (path: string) => Promise<unknown> = () => Promise.resolve()): string[] {
   const script = [...read('app/spa-loading-template.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]!).find(s => s.includes('__tmEarly'))!
   const asked: string[] = []
   const window: Record<string, unknown> = { fetch: true }
@@ -67,7 +67,7 @@ function askedOn(pathname: string, signedIn = true): string[] {
     localStorage: { getItem: (key: string) => key === SIGNED_IN_KEY && signedIn ? '1' : null },
     fetch: (path: string) => {
       asked.push(path)
-      return Promise.resolve()
+      return answer(path)
     }
   })
   return asked
@@ -82,8 +82,19 @@ test('the page asks early for a board and its people on a direct link, also on a
   assert.deepEqual(askedOn('/projects/portfolios'), start, 'a page beside the boards is not taken for one')
 })
 
-test('nothing is asked for a visitor who is not signed in, or on a page a visitor can open', () => {
-  assert.deepEqual(askedOn('/projects/mw7vn0cp9pspxfvjru', false), [])
+test('a device that does not know the person asks for the session first, and for the rest only when it names somebody', async () => {
+  const session = (user: unknown) => (path: string) => path === '/api/auth/get-session' ? json({ user }) : json([])
+  const board = '/projects/mw7vn0cp9pspxfvjru'
+  assert.deepEqual(askedOn(board, false), ['/api/auth/get-session'])
+  const nobody = askedOn(board, false, session(null))
+  const somebody = askedOn(board, false, session({ id: 'u1' }))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(nobody, ['/api/auth/get-session'])
+  assert.deepEqual(somebody, askedOn(board))
+  assert.match(read('app/pages/login.vue'), /async function finish\(\) \{[^}]*rememberSignedIn\(true\)/, 'a sign-in tells the device')
+})
+
+test('nothing is asked on a page a visitor can open', () => {
   assert.deepEqual(askedOn('/login'), [])
   assert.deepEqual(askedOn('/invite/abc'), [])
   assert.deepEqual(askedOn('/public/project/mw7vn0cp9pspxfvjru'), [])

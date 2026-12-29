@@ -2,6 +2,13 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.66.0 - 2026-12-29
+
+- **A board is on screen sooner, because the app builds a quarter of the parts.** Opening a board of 58 cards made 2,976 components before the first card was on screen; now it makes some 770. Nothing looks or works differently (`tests/speed-light-board.test.ts`).
+- **A menu or a dialog is made when it is first opened:** the right-click menu of a card, the "…" menus of the columns, the projects and the board, the account and workspace menus, and the confirmations (`app/components/ContextMenuAt.vue`, `app/components/OnDemandMenu.vue`, `app/components/OnDemandModal.vue`).
+- **An icon is one element.** It was three components and a small document of its own for the browser. This holds for the icons inside the buttons and menus too (`app/overrides/Icon.ts`, `nuxt.config.ts`).
+- **A first visit on a device asks for the board's data before the app's code has arrived,** as later visits already did. The app's frame is fetched beside the page instead of after it (`app/spa-loading-template.html`, `app/plugins/early-layout.client.ts`).
+
 ## 0.65.0 - 2026-12-29
 
 - **No workspace switch is needed to open a board.** A workspace is a permission: a board opens when you are in its team, when it is your own, or when it is shared with you, whichever workspace is open. A link, a pin, an inbox item and a crew's board open at once. Before, a first visit to a board of another workspace was refused, switched and asked for everything again (`server/utils/projects.ts`, `server/utils/workspaces.ts`, `app/pages/projects/[id].vue`, `tests/no-workspace-switch.test.ts`).

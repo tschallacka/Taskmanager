@@ -241,7 +241,7 @@ async function confirmDelete() {
 
 // The "…" trigger is hidden until hover on a fine pointer (a mouse). Below lg, and on any screen
 // without a hover, it stays visible on every row, so no control is tapped unseen.
-const menuTriggerClass = 'mt-0.5 shrink-0 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
+const menuTriggerClass = 'mt-0.5 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
 
 // A pinned row has the same menu as a board row. While the list loads there is no project to build the menu from, so
 // it carries only the pin.
@@ -376,20 +376,17 @@ function menuItems(project: Project) {
           </p>
         </div>
         <!-- The same "…" menu as a board row below, so a tap on the right side opens it, and Unpin is one of its items. -->
-        <UDropdownMenu
+        <OnDemandMenu
           :items="pinMenuItems(pin)"
           :content="{ align: 'start', collisionPadding: 12 }"
         >
-          <UButton
+          <IconButton
             icon="i-lucide-ellipsis"
-            size="xs"
-            color="neutral"
-            variant="ghost"
             :class="menuTriggerClass"
             :aria-label="`Options for ${pinName(pin)}`"
             @click.stop
           />
-        </UDropdownMenu>
+        </OnDemandMenu>
       </div>
       <div class="mb-2 border-b border-default pb-2" />
     </template>
@@ -519,21 +516,18 @@ function menuItems(project: Project) {
             data-open-count
           >{{ countsFor(project).open }}</span>
           <!-- The menu keeps its slot even when invisible, so rows never jump on hover. -->
-          <UDropdownMenu
+          <OnDemandMenu
             v-if="!isLabelRow(project)"
             :items="menuItems(project)"
             :content="{ align: 'start', collisionPadding: 12 }"
           >
-            <UButton
+            <IconButton
               icon="i-lucide-ellipsis"
-              size="xs"
-              color="neutral"
-              variant="ghost"
               :class="[menuTriggerClass, 'max-md:min-h-11 max-md:min-w-11']"
               aria-label="Project options"
               @click.stop
             />
-          </UDropdownMenu>
+          </OnDemandMenu>
         </div>
       </template>
     </template>
@@ -544,7 +538,7 @@ function menuItems(project: Project) {
       @update:open="(v: boolean) => { if (!v) managementBoard = null }"
     />
 
-    <UModal
+    <OnDemandModal
       :open="deleteTarget !== null"
       :title="deleteTarget?.crewBoard ? 'Delete crew board?' : 'Delete project?'"
       :description="deleteTarget?.crewBoard ? 'Its tasks, comments and files are deleted for good, and the crew stops working on its real board. This cannot be undone.' : 'Columns, tasks and updates are deleted with it. This cannot be undone.'"
@@ -564,6 +558,6 @@ function menuItems(project: Project) {
           @click="confirmDelete"
         />
       </template>
-    </UModal>
+    </OnDemandModal>
   </div>
 </template>

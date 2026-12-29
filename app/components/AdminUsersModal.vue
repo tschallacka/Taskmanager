@@ -4,7 +4,7 @@ const open = defineModel<boolean>('open', { default: false })
 </script>
 
 <template>
-  <UModal
+  <OnDemandModal
     v-model:open="open"
     title="Accounts on this instance"
     description="Choose who may create organisations of their own. Taking the right away leaves organisations they already own in place. Email addresses are private: type a complete address to find one account."
@@ -13,5 +13,5 @@ const open = defineModel<boolean>('open', { default: false })
     <template #body>
       <AdminAccountsPanel :active="open" />
     </template>
-  </UModal>
+  </OnDemandModal>
 </template>

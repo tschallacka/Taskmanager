@@ -168,7 +168,7 @@ watch(() => route.path, () => emit('close'))
         />
       </div>
       <!-- On the rail the avatar opens the same account menu as the wide sidebar's account row. -->
-      <UDropdownMenu
+      <OnDemandMenu
         :items="accountItems"
         :content="{ align: 'start', side: 'right', collisionPadding: 12 }"
       >
@@ -185,7 +185,7 @@ watch(() => route.path, () => emit('close'))
             class="shrink-0"
           />
         </button>
-      </UDropdownMenu>
+      </OnDemandMenu>
     </div>
 
     <template v-else>
@@ -311,7 +311,7 @@ watch(() => route.path, () => emit('close'))
 
       <div class="shrink-0 space-y-1.5 border-t border-default p-2">
         <TeamSwitcher v-if="showTeamItems" />
-        <UDropdownMenu
+        <OnDemandMenu
           :items="accountItems"
           :content="{ align: 'start', collisionPadding: 12 }"
           :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width) min-w-48' }"
@@ -333,7 +333,7 @@ watch(() => route.path, () => emit('close'))
               class="size-3.5 shrink-0 opacity-50"
             />
           </button>
-        </UDropdownMenu>
+        </OnDemandMenu>
       </div>
     </template>
   </div>

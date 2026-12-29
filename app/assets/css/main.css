@@ -20,6 +20,16 @@
   --color-green-950: #052E16;
 }
 
+/* ─── Icons ─────────────────────────────────────────────────── */
+
+/* An icon stands in a line of text like a letter (app/overrides/Icon.ts). The reset makes every svg a block. */
+@layer base {
+  svg.iconify {
+    display: inline-block;
+    vertical-align: baseline;
+  }
+}
+
 /* ─── Scrollbar ─────────────────────────────────────────────── */
 
 .scrollbar-hidden {

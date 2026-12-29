@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ContextMenuItem } from '@nuxt/ui'
 import { formatDateMention } from '~/utils/dateMentionText'
 import { relativeTime } from '~/composables/useRelativeTime'
 import { deletionSourceLabel } from '#shared/utils/board'
@@ -58,26 +59,47 @@ const emit = defineEmits<{
 const trashed = computed(() => props.task.deletedAt != null)
 
 // Below the lg breakpoint (the phone) a long-press opens the card's bottom sheet, the same one as the three-dot menu, and
-// the desktop's popover menu stays off. phoneWidth follows the viewport, so a resize moves the card between the two.
-const phoneWidth = ref(false)
-let phoneQuery: MediaQueryList | null = null
-function syncPhoneWidth() {
-  phoneWidth.value = phoneQuery?.matches ?? false
-}
-onMounted(() => {
-  phoneQuery = window.matchMedia('(max-width: 1023.98px)')
-  syncPhoneWidth()
-  phoneQuery.addEventListener('change', syncPhoneWidth)
-})
-onBeforeUnmount(() => phoneQuery?.removeEventListener('change', syncPhoneWidth))
+// the desktop's popover menu stays off. The width is read when it is needed, not followed by every card on the board.
+const isPhoneWidth = () => window.matchMedia('(max-width: 1023.98px)').matches
 
 // The long-press on a touch screen is the browser's contextmenu event. At phone width it opens the sheet instead of the
 // menu, and the native menu is stopped.
 function onPhoneLongPress(event: Event) {
-  if (!phoneWidth.value || trashed.value || props.readonly) return
+  if (!isPhoneWidth() || trashed.value || props.readonly) return
   event.preventDefault()
   emit('menu', props.task.id)
 }
+
+// The desktop's menu is made on the first right-click (ContextMenuAt): a menu around every card was most of what opening a
+// board cost. A right-click on a label opens the label's own menu.
+const menuAt = shallowRef<MouseEvent | null>(null)
+const cardMenu = useTemplateRef<{ open: (event: MouseEvent) => void }>('cardMenu')
+function openCardMenu(event: MouseEvent) {
+  if (trashed.value || isPhoneWidth()) return
+  if (cardMenu.value) cardMenu.value.open(event)
+  else menuAt.value = event
+}
+function onContextMenu(event: MouseEvent) {
+  endPress()
+  onPhoneLongPress(event)
+  if (trashed.value || isPhoneWidth()) return
+  if (event.target instanceof Element && event.target.closest('[data-label-menu]')) return
+  event.preventDefault()
+  openCardMenu(event)
+}
+
+// A tablet that sends no contextmenu event (an iPad) opens the same menu with a long press.
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+function endPress() {
+  if (pressTimer) clearTimeout(pressTimer)
+  pressTimer = null
+}
+function onPress(event: PointerEvent) {
+  endPress()
+  if (event.pointerType === 'mouse' || trashed.value || isPhoneWidth()) return
+  pressTimer = setTimeout(openCardMenu, 700, event)
+}
+onBeforeUnmount(endPress)
 
 const trashedLabel = computed(() => {
   if (!props.task.deletedAt) return ''
@@ -145,7 +167,7 @@ const assignChildren = computed(() => [
   }))
 ])
 
-const menuItems = computed(() => {
+const menuItems = computed<ContextMenuItem[][]>(() => {
   if (trashed.value) return []
   const open = { label: 'Open', icon: 'i-lucide-panel-right-open', onSelect: () => emit('open', props.task.id) }
   const copy = { label: 'Copy link', icon: 'i-lucide-link', onSelect: copyLink }
@@ -213,245 +235,251 @@ const hasCounts = computed(() =>
 </script>
 
 <template>
-  <UContextMenu
-    :items="menuItems"
-    :disabled="trashed || phoneWidth"
+  <div
+    :data-id="task.id"
+    :data-card-id="trashed ? undefined : task.id"
+    :role="trashed ? undefined : 'button'"
+    :tabindex="trashed ? undefined : 0"
+    class="group relative rounded-lg border bg-(--tm-raised) px-3 py-2.5 transition-colors duration-150"
+    :class="[
+      trashed
+        ? 'border-dashed border-default opacity-50 hover:opacity-100'
+        : 'cursor-pointer border-default hover:bg-(--tm-hover)',
+      completed && !trashed ? 'opacity-70' : ''
+    ]"
+    @click="trashed || $emit('open', task.id)"
+    @contextmenu="onContextMenu"
+    @pointerdown.passive="onPress"
+    @pointermove.passive="endPress"
+    @pointerup.passive="endPress"
+    @pointercancel.passive="endPress"
+    @keydown.enter.prevent="trashed || $emit('open', task.id)"
+    @keydown.space.prevent="trashed || readonly || $emit('toggleComplete', task.id)"
   >
-    <div
-      :data-id="task.id"
-      :data-card-id="trashed ? undefined : task.id"
-      :role="trashed ? undefined : 'button'"
-      :tabindex="trashed ? undefined : 0"
-      class="group relative rounded-lg border bg-(--tm-raised) px-3 py-2.5 transition-colors duration-150"
-      :class="[
-        trashed
-          ? 'border-dashed border-default opacity-50 hover:opacity-100'
-          : 'cursor-pointer border-default hover:bg-(--tm-hover)',
-        completed && !trashed ? 'opacity-70' : ''
-      ]"
-      @click="trashed || $emit('open', task.id)"
-      @contextmenu="onPhoneLongPress"
-      @keydown.enter.prevent="trashed || $emit('open', task.id)"
-      @keydown.space.prevent="trashed || readonly || $emit('toggleComplete', task.id)"
+    <!-- The task's first attached image, bled to the card edges as its cover. -->
+    <img
+      v-if="cover && !trashed && !compact"
+      :src="cover"
+      alt=""
+      loading="lazy"
+      data-card-cover
+      class="-mx-3 -mt-2.5 mb-2 aspect-[16/9] w-[calc(100%+1.5rem)] max-w-none rounded-t-lg object-cover"
     >
-      <!-- The task's first attached image, bled to the card edges as its cover. -->
-      <img
-        v-if="cover && !trashed && !compact"
-        :src="cover"
-        alt=""
-        loading="lazy"
-        data-card-cover
-        class="-mx-3 -mt-2.5 mb-2 aspect-[16/9] w-[calc(100%+1.5rem)] max-w-none rounded-t-lg object-cover"
-      >
 
-      <!-- The phone's three-dot (9/9): opens the card's bottom sheet. Desktop has the context menu, so it is hidden there. -->
+    <!-- The phone's three-dot (9/9): opens the card's bottom sheet. Desktop has the context menu, so it is hidden there. -->
+    <button
+      v-if="!trashed && !readonly"
+      type="button"
+      class="absolute -top-1 -right-1 flex size-11 items-center justify-center rounded-full text-dimmed lg:hidden"
+      aria-label="More actions"
+      @click.stop="$emit('menu', task.id)"
+      @keydown.enter.stop
+      @keydown.space.stop
+    >
+      <UIcon
+        name="i-lucide-ellipsis"
+        class="size-5"
+      />
+    </button>
+
+    <div class="flex items-start gap-1">
+      <!-- The done mark: a 16 px circle in a 32 px hit area. Ticking it completes the task in place. -->
       <button
         v-if="!trashed && !readonly"
         type="button"
-        class="absolute -top-1 -right-1 flex size-11 items-center justify-center rounded-full text-dimmed lg:hidden"
-        aria-label="More actions"
-        @click.stop="$emit('menu', task.id)"
+        class="-m-2 flex size-8 shrink-0 items-center justify-center rounded-full transition-colors"
+        :class="completed ? 'text-success' : 'text-dimmed hover:text-success'"
+        :aria-label="completed ? 'Mark as not done' : 'Mark as done'"
+        :title="completed ? 'Mark as not done' : 'Mark as done'"
+        data-card-done
+        @click.stop="$emit('toggleComplete', task.id)"
         @keydown.enter.stop
         @keydown.space.stop
       >
         <UIcon
-          name="i-lucide-ellipsis"
-          class="size-5"
+          :name="completed ? 'i-lucide-circle-check' : 'i-lucide-circle'"
+          class="size-4"
         />
       </button>
-
-      <div class="flex items-start gap-1">
-        <!-- The done mark: a 16 px circle in a 32 px hit area. Ticking it completes the task in place. -->
-        <button
-          v-if="!trashed && !readonly"
-          type="button"
-          class="-m-2 flex size-8 shrink-0 items-center justify-center rounded-full transition-colors"
-          :class="completed ? 'text-success' : 'text-dimmed hover:text-success'"
-          :aria-label="completed ? 'Mark as not done' : 'Mark as done'"
-          :title="completed ? 'Mark as not done' : 'Mark as done'"
-          data-card-done
-          @click.stop="$emit('toggleComplete', task.id)"
-          @keydown.enter.stop
-          @keydown.space.stop
-        >
-          <UIcon
-            :name="completed ? 'i-lucide-circle-check' : 'i-lucide-circle'"
-            class="size-4"
-          />
-        </button>
-        <UIcon
-          v-else-if="completed"
-          name="i-lucide-circle-check"
-          class="mt-0.5 size-4 shrink-0 text-success"
-        />
-        <p
-          class="line-clamp-2 text-sm leading-5 font-medium"
-          :class="trashed
-            ? 'text-muted line-through decoration-1'
-            : completed ? 'text-muted line-through decoration-1' : 'text-default'"
-        >
-          {{ task.title }}
-        </p>
-      </div>
-
+      <UIcon
+        v-else-if="completed"
+        name="i-lucide-circle-check"
+        class="mt-0.5 size-4 shrink-0 text-success"
+      />
       <p
-        v-if="snippet && !completed && !compact"
-        class="mt-1 line-clamp-2 text-xs leading-relaxed text-muted"
+        class="line-clamp-2 text-sm leading-5 font-medium"
+        :class="trashed
+          ? 'text-muted line-through decoration-1'
+          : completed ? 'text-muted line-through decoration-1' : 'text-default'"
       >
-        {{ snippet }}
+        {{ task.title }}
       </p>
+    </div>
 
-      <!-- The chips row, in a fixed order: labels (two, then "+N"), the select fields, then the state chips. A finished
+    <p
+      v-if="snippet && !completed && !compact"
+      class="mt-1 line-clamp-2 text-xs leading-relaxed text-muted"
+    >
+      {{ snippet }}
+    </p>
+
+    <!-- The chips row, in a fixed order: labels (two, then "+N"), the select fields, then the state chips. A finished
            task shows none of them. -->
-      <div
-        v-if="!completed && (labelChips.shown.length || fieldChips.length || stateChips.length)"
-        class="mt-2 flex flex-wrap items-center gap-1.5"
+    <div
+      v-if="!completed && (labelChips.shown.length || fieldChips.length || stateChips.length)"
+      class="mt-2 flex flex-wrap items-center gap-1.5"
+    >
+      <KanbanLabelChip
+        v-for="tag in labelChips.shown"
+        :key="tag"
+        :tag="tag"
+        :editable="!trashed && !readonly"
+        chip-class="text-[0.6875rem]"
+      />
+      <span
+        v-if="labelChips.more"
+        class="text-[0.6875rem] text-dimmed"
+        data-label-more
       >
-        <KanbanLabelChip
-          v-for="tag in labelChips.shown"
-          :key="tag"
-          :tag="tag"
-          :editable="!trashed && !readonly"
-          chip-class="text-[0.6875rem]"
-        />
-        <span
-          v-if="labelChips.more"
-          class="text-[0.6875rem] text-dimmed"
-          data-label-more
-        >
-          +{{ labelChips.more }}
-        </span>
-        <span
-          v-for="chip in fieldChips"
-          :key="chip.fieldId"
-          class="flex min-w-0 items-center truncate rounded px-1.5 py-0.5 text-[0.6875rem] font-medium ring-1 ring-inset"
-          :style="chipStyle(chip.color)"
-          data-field-chip
-        >
-          <span class="truncate">{{ chip.label }}</span>
-        </span>
-        <span
-          v-for="chip in stateChips"
-          :key="chip.key"
-          class="flex min-w-0 items-center truncate rounded-(--tm-radius-pill) px-1.5 py-0.5 text-[0.6875rem] font-medium"
-          :class="chip.tone === 'danger' ? 'tm-tone-danger' : chip.tone === 'warn' ? 'tm-tone-warn' : 'tm-chip'"
-          :title="chip.key === 'waits' ? 'Waits for open tasks on this board' : undefined"
-          :data-state-chip="chip.key"
-          :data-blocked-chip="chip.key === 'waits' ? '' : undefined"
-        >
-          <span class="truncate">{{ chip.label }}</span>
-        </span>
-      </div>
+        +{{ labelChips.more }}
+      </span>
+      <span
+        v-for="chip in fieldChips"
+        :key="chip.fieldId"
+        class="flex min-w-0 items-center truncate rounded px-1.5 py-0.5 text-[0.6875rem] font-medium ring-1 ring-inset"
+        :style="chipStyle(chip.color)"
+        data-field-chip
+      >
+        <span class="truncate">{{ chip.label }}</span>
+      </span>
+      <span
+        v-for="chip in stateChips"
+        :key="chip.key"
+        class="flex min-w-0 items-center truncate rounded-(--tm-radius-pill) px-1.5 py-0.5 text-[0.6875rem] font-medium"
+        :class="chip.tone === 'danger' ? 'tm-tone-danger' : chip.tone === 'warn' ? 'tm-tone-warn' : 'tm-chip'"
+        :title="chip.key === 'waits' ? 'Waits for open tasks on this board' : undefined"
+        :data-state-chip="chip.key"
+        :data-blocked-chip="chip.key === 'waits' ? '' : undefined"
+      >
+        <span class="truncate">{{ chip.label }}</span>
+      </span>
+    </div>
 
-      <!-- The counts: subtasks, checklist, comments, the first GitHub link, the due date, and the assignee when one is
+    <!-- The counts: subtasks, checklist, comments, the first GitHub link, the due date, and the assignee when one is
            set (the empty slot is gone). -->
-      <div
-        v-if="hasCounts || (due !== null && !completed) || internal"
-        class="mt-2 flex flex-wrap items-center gap-2.5 text-[0.6875rem] text-dimmed"
+    <div
+      v-if="hasCounts || (due !== null && !completed) || internal"
+      class="mt-2 flex flex-wrap items-center gap-2.5 text-[0.6875rem] text-dimmed"
+    >
+      <span
+        v-if="githubBadge"
+        class="flex min-w-0 items-center gap-1"
+        :class="githubBadge.checksTone"
+        :title="githubBadge.title ?? undefined"
+        data-github-badge
       >
-        <span
-          v-if="githubBadge"
-          class="flex min-w-0 items-center gap-1"
-          :class="githubBadge.checksTone"
-          :title="githubBadge.title ?? undefined"
-          data-github-badge
-        >
-          <UIcon
-            :name="githubBadge.icon"
-            class="size-3 shrink-0"
-          />
-          <span class="truncate">{{ githubBadge.label }}</span>
-        </span>
-
-        <span
-          v-if="due !== null && !completed"
-          class="flex items-center gap-1"
-          :class="overdue ? 'font-medium text-(--tm-status-overdue)' : ''"
-        >
-          <UIcon
-            name="i-lucide-calendar"
-            class="size-3"
-          />
-          {{ dueLabel }}
-        </span>
-
-        <span
-          v-if="checklist"
-          class="flex items-center gap-1 tabular-nums"
-          :class="checklistDone ? 'text-(--tm-status-on-track)' : ''"
-        >
-          <UIcon
-            name="i-lucide-list-checks"
-            class="size-3"
-          />
-          {{ checklist.done }}/{{ checklist.total }}
-        </span>
-
-        <span
-          v-if="subtasks.length"
-          class="flex items-center gap-1 tabular-nums"
-          :class="subtasksDone === subtasks.length ? 'text-success' : ''"
-          :title="`${subtasksDone} of ${subtasks.length} subtasks done`"
-        >
-          <UIcon
-            name="i-lucide-list-tree"
-            class="size-3"
-          />
-          {{ subtasksDone }}/{{ subtasks.length }}
-        </span>
-
-        <span
-          v-if="commentCount"
-          class="flex items-center gap-1"
-        >
-          <UIcon
-            name="i-lucide-message-square"
-            class="size-3"
-          />
-          {{ commentCount }}
-        </span>
-
-        <UserAvatar
-          v-if="assignee"
-          class="ml-auto"
-          :user-id="assignee.id"
-          :name="assignee.name"
-          :email="assignee.email"
-          :image="assignee.image"
-          size="3xs"
-          :title="`Assigned to ${assignee.name || assignee.email || ''}`"
-          data-card-assignee
+        <UIcon
+          :name="githubBadge.icon"
+          class="size-3 shrink-0"
         />
-      </div>
+        <span class="truncate">{{ githubBadge.label }}</span>
+      </span>
 
-      <div
-        v-if="trashed"
-        class="mt-2 border-t border-default pt-2"
+      <span
+        v-if="due !== null && !completed"
+        class="flex items-center gap-1"
+        :class="overdue ? 'font-medium text-(--tm-status-overdue)' : ''"
       >
-        <p class="truncate text-[0.6875rem] text-dimmed">
-          {{ trashedLabel }} · kept 7 days
-        </p>
-        <div class="mt-1 flex items-center gap-1">
-          <UButton
-            label="Restore"
-            icon="i-lucide-undo-2"
-            size="xs"
-            color="neutral"
-            variant="soft"
-            @click.stop="$emit('restore', task.id)"
-          />
-          <UButton
-            label="Delete now"
-            icon="i-lucide-trash-2"
-            size="xs"
-            color="error"
-            variant="ghost"
-            aria-label="Delete now"
-            title="Delete now"
-            @click.stop="$emit('purge', task.id)"
-          />
-        </div>
+        <UIcon
+          name="i-lucide-calendar"
+          class="size-3"
+        />
+        {{ dueLabel }}
+      </span>
+
+      <span
+        v-if="checklist"
+        class="flex items-center gap-1 tabular-nums"
+        :class="checklistDone ? 'text-(--tm-status-on-track)' : ''"
+      >
+        <UIcon
+          name="i-lucide-list-checks"
+          class="size-3"
+        />
+        {{ checklist.done }}/{{ checklist.total }}
+      </span>
+
+      <span
+        v-if="subtasks.length"
+        class="flex items-center gap-1 tabular-nums"
+        :class="subtasksDone === subtasks.length ? 'text-success' : ''"
+        :title="`${subtasksDone} of ${subtasks.length} subtasks done`"
+      >
+        <UIcon
+          name="i-lucide-list-tree"
+          class="size-3"
+        />
+        {{ subtasksDone }}/{{ subtasks.length }}
+      </span>
+
+      <span
+        v-if="commentCount"
+        class="flex items-center gap-1"
+      >
+        <UIcon
+          name="i-lucide-message-square"
+          class="size-3"
+        />
+        {{ commentCount }}
+      </span>
+
+      <UserAvatar
+        v-if="assignee"
+        class="ml-auto"
+        :user-id="assignee.id"
+        :name="assignee.name"
+        :email="assignee.email"
+        :image="assignee.image"
+        size="3xs"
+        :title="`Assigned to ${assignee.name || assignee.email || ''}`"
+        data-card-assignee
+      />
+    </div>
+
+    <div
+      v-if="trashed"
+      class="mt-2 border-t border-default pt-2"
+    >
+      <p class="truncate text-[0.6875rem] text-dimmed">
+        {{ trashedLabel }} · kept 7 days
+      </p>
+      <div class="mt-1 flex items-center gap-1">
+        <UButton
+          label="Restore"
+          icon="i-lucide-undo-2"
+          size="xs"
+          color="neutral"
+          variant="soft"
+          @click.stop="$emit('restore', task.id)"
+        />
+        <UButton
+          label="Delete now"
+          icon="i-lucide-trash-2"
+          size="xs"
+          color="error"
+          variant="ghost"
+          aria-label="Delete now"
+          title="Delete now"
+          @click.stop="$emit('purge', task.id)"
+        />
       </div>
     </div>
-  </UContextMenu>
+
+    <ContextMenuAt
+      v-if="menuAt"
+      ref="cardMenu"
+      :items="menuItems"
+      :at="menuAt"
+    />
+  </div>
 </template>

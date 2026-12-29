@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { send, setResponseHeader, setResponseStatus } from 'h3'
 
@@ -96,6 +97,16 @@ export default defineNuxtConfig({
   },
 
   vite: {
+    plugins: [{
+      // Nuxt UI's Icon, wherever it is used, is ours: one element instead of three components (app/overrides/Icon.ts).
+      name: 'light-icon',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (!source.endsWith('/Icon.vue')) return
+        const file = source.startsWith('.') && importer ? resolve(dirname(importer), source) : source
+        if (file.endsWith('/@nuxt/ui/dist/runtime/components/Icon.vue')) return fileURLToPath(new URL('./app/overrides/Icon.ts', import.meta.url))
+      }
+    }],
     build: {
       rollupOptions: {
         output: {

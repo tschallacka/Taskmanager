@@ -169,7 +169,7 @@ function close() {
 </script>
 
 <template>
-  <UModal
+  <OnDemandModal
     :open="open"
     :title="isCrewBoard ? 'Manage this crew' : `Put an AI crew to work on ${board?.name ?? 'this board'}`"
     :description="isCrewBoard
@@ -292,5 +292,5 @@ function close() {
         @click="close"
       />
     </template>
-  </UModal>
+  </OnDemandModal>
 </template>
