@@ -8,7 +8,8 @@ import { absoluteUrl, copyTaskLink } from '~/utils/copyTaskLink'
 import { activityStartsOpen, taskPanelPath } from '~/utils/taskPanelUrl'
 import { panelTrail } from '~/utils/subtaskPanel'
 import { taskLink } from '~/utils/taskLink'
-import { isTextCurrent, taskText } from '~/utils/taskTexts'
+import { taskText } from '~/utils/taskTexts'
+import { PANEL_DEFAULT_WIDTH, PANEL_MIN_WIDTH, panelMaxWidth, panelWidth } from '~/utils/panelWidth'
 import { shouldAdoptServerDescription, stripPendingPlaceholders } from '~/utils/editor/imagePlaceholders'
 
 interface Task {
@@ -27,6 +28,7 @@ interface Task {
 }
 
 const props = defineProps<{ task: Task | null }>()
+const emit = defineEmits<{ close: [], shown: [] }>()
 
 // The editor is the largest part of the panel's code (about 150 KB compressed), so the panel opens without it.
 const RichEditor = shallowRef<typeof import('~/components/RichEditor.vue').default | null>(null)
@@ -55,6 +57,8 @@ watch(() => props.task?.id, (id, previousId) => {
   if (stepTimer) clearTimeout(stepTimer)
   step.value = 1
   nextStep()
+  // The first step is in the page now, and on screen with the next frame.
+  nextTick(() => requestAnimationFrame(() => emit('shown')))
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (stepTimer) clearTimeout(stepTimer)
@@ -70,11 +74,8 @@ async function readText() {
   const task = props.task
   if (!task) return
   textFailed.value = false
-  if (isTextCurrent(task.id, task.updatedAt)) {
-    textReady.value = true
-    return
-  }
   try {
+    // At once when the kept text is the latest.
     await loadTaskText(task.id)
     if (props.task?.id === task.id) textReady.value = true
   } catch {
@@ -87,8 +88,6 @@ const plainDescription = computed(() => {
   const html = (shownText.value ?? '').replace(/<(br|\/p|\/h[1-6]|\/li|\/blockquote|\/pre)\b[^>]*>/gi, '$&\n')
   return new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim() ?? ''
 })
-
-const emit = defineEmits<{ close: [] }>()
 
 const toast = useToast()
 
@@ -185,8 +184,8 @@ const column = computed(() =>
 
 // ─── Panel width: cookie-persisted, drag-resize, reset ──────
 
-const DEFAULT_WIDTH = 620
-const MIN_WIDTH = 400
+const DEFAULT_WIDTH = PANEL_DEFAULT_WIDTH
+const MIN_WIDTH = PANEL_MIN_WIDTH
 
 const storedWidth = useCookie<number | null>('kanban-drawer-width', { default: () => null })
 
@@ -197,8 +196,8 @@ const maxWidth = ref(DEFAULT_WIDTH)
 const expanded = ref(false)
 
 function measure() {
-  maxWidth.value = Math.max(MIN_WIDTH, window.innerWidth - 24)
-  width.value = Math.min(storedWidth.value ?? DEFAULT_WIDTH, maxWidth.value)
+  maxWidth.value = panelMaxWidth(window.innerWidth)
+  width.value = panelWidth(storedWidth.value, window.innerWidth)
 }
 
 onMounted(() => {
@@ -643,7 +642,7 @@ const menuItems = computed(() => [[
     direction="right"
     :handle="false"
     handle-only
-    :ui="{ content: 'inset-y-0 right-0 rounded-none' }"
+    :ui="{ overlay: '[animation:none]!', content: 'inset-y-0 right-0 rounded-none [animation:none]!' }"
     :content="{ onEscapeKeyDown: onDrawerEscape }"
   >
     <template #content>
@@ -1107,7 +1106,7 @@ const menuItems = computed(() => [[
               v-else-if="readonly"
               class="min-h-0 flex-1 overflow-y-auto"
             >
-              <ReadOnlyRichText :content="shownText ?? ''" />
+              <LazyReadOnlyRichText :content="shownText ?? ''" />
             </div>
             <!-- The text shows at once; the editor takes its place when its code has arrived and the text is the latest. -->
             <p

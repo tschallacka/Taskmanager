@@ -1,9 +1,11 @@
 import { authClient, forgetSession, readSession } from '~/composables/useAuth'
+import { endPicture } from '~/utils/pagePicture'
 import { isPublicPagePath } from '#shared/utils/publicPaths'
 
 export default defineNuxtRouteMiddleware(async (to) => {
   // A sign-in starts on the login page: the next read of the session must ask the server.
   if (to.path === '/login') {
+    endPicture()
     forgetSession()
     return
   }

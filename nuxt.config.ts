@@ -204,6 +204,13 @@ export default defineNuxtConfig({
       // Only the page itself is fetched ahead. It was every file of the app (2.7 MB, the 3D office and the diagram code
       // included), on the first visit and again after a deploy, beside the requests of the board being opened.
       globPatterns: ['*.{html,svg,ico}', '_nuxt/entry*.css'],
+      // The page is written by the server and is no file of the build, so it is named here, with a new revision for each build.
+      // Without it the worker had no page to give and its script stopped at that line, before the rule for the app's code.
+      additionalManifestEntries: [{ url: '/', revision: Date.now().toString(36) }],
+      navigateFallback: '/',
+      // Only the pages of the signed-in app come from the device. Everything else is the server's: the API and the sign-ins
+      // that come back through it, the login page, invitations, shared boards, the legal pages and the crew's files.
+      navigateFallbackAllowlist: [/^\/(?:$|\?|(?:projects|office|team|people|settings|shared-with-me)(?:[/?]|$))/],
       // The rest is kept once it has been used. A built file's name changes with its content, so a kept one is never stale.
       runtimeCaching: [{
         urlPattern: /\/_nuxt\/.+\.(?:js|css)$/,
@@ -217,8 +224,10 @@ export default defineNuxtConfig({
       // Web Push: show what the server sends and open it on a click.
       importScripts: ['/push-sw.js']
     },
+    // The app registers the worker itself (app/plugins/service-worker.client.ts): the module's own way reloads an open page the
+    // moment a release is in.
     client: {
-      installPrompt: true
+      registerPlugin: false
     },
     devOptions: {
       enabled: false,

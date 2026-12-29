@@ -11,12 +11,32 @@
 <script>
   // Asks for what the first screen needs while the app's JavaScript is still on its way (taken once by app/utils/earlyFetch.ts).
   // Only for somebody who was signed in on the last visit, and never on a page a visitor can open.
+  // Beside each request it reads what this device kept of the last visit (app/utils/kept.ts), if that is still this person's.
   try {
     if (localStorage.getItem('tm-signed-in') === '1' && window.fetch && /^\/($|projects|office|team|people|settings|admin|shared-with-me)/.test(location.pathname)) {
-      var early = { at: Date.now(), answers: {} }
+      var early = { at: Date.now(), answers: {}, kept: {} }
+      var note = JSON.parse(localStorage.getItem('tm-kept-for') || 'null')
+      var base = note && note.until > Date.now() && window.indexedDB ? new Promise(function (resolve) {
+        var opening = indexedDB.open('taskmanager-kept', 1)
+        opening.onupgradeneeded = function () {
+          opening.result.createObjectStore('kept', { keyPath: 'key' }).createIndex('at', 'at')
+        }
+        opening.onsuccess = function () { resolve(opening.result) }
+        opening.onerror = opening.onblocked = function () { resolve(null) }
+      }) : null
+      var read = function (key) {
+        return base.then(function (db) {
+          return db && new Promise(function (resolve) {
+            var get = db.transaction('kept').objectStore('kept').get(key)
+            get.onsuccess = function () { resolve(get.result ? JSON.parse(get.result.json) : undefined) }
+            get.onerror = function () { resolve(undefined) }
+          })
+        }).then(function (value) { return value || undefined }, function () { return undefined })
+      }
       var ask = function (path) {
         early.answers[path] = fetch(path, { credentials: 'same-origin' })
         early.answers[path].catch(function () {})
+        if (base) early.kept[path] = read(path)
       }
       ask('/api/auth/get-session')
       ask('/api/projects')
@@ -26,6 +46,36 @@
       if (board) {
         ask('/api/projects/' + board[1] + '/board?small=1')
         ask('/api/projects/' + board[1] + '/people')
+        var task = /^\/projects\/[a-z0-9]{14,}\/([a-z0-9]{14,})(\/|$)/.exec(location.pathname)
+        if (task) ask('/api/tasks/' + task[1])
+        // The board as it looked, until the app has drawn it (app/utils/pagePicture.ts). A picture of another width or of the
+        // other colour mode would jump, so it is not used. A click on a card is remembered and opens it.
+        // It is read at once, and drawn before the app's code starts and keeps the page busy.
+        if (base && !location.search) {
+          var picture = JSON.parse(localStorage.getItem('tm-picture:/projects/' + board[1]) || 'null')
+          var dark = document.documentElement.classList.contains('spa-dark')
+          if (picture && picture.dark === dark && Math.abs(picture.width - innerWidth) <= 20) {
+            var style = document.createElement('style')
+            style.textContent = picture.css
+            var view = document.createElement('div')
+            view.setAttribute('aria-hidden', 'true')
+            view.setAttribute('data-page-picture', '')
+            view.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:var(--ui-bg,var(--spa-bg));color:var(--ui-text,inherit)'
+            view.innerHTML = picture.html
+            if (dark) document.documentElement.classList.add('dark')
+            var clicked = null
+            view.addEventListener('click', function (event) {
+              var card = event.target.closest && event.target.closest('[data-card-id]')
+              if (card) { clicked = card.getAttribute('data-card-id'); card.style.outline = '2px solid var(--ui-primary)' }
+            })
+            document.head.appendChild(style)
+            document.body.appendChild(view)
+            var end = function () { view.remove(); style.remove(); return clicked }
+            window.__tmPicture = { end: end }
+            // Whatever happens to the app, a picture never stays.
+            setTimeout(end, 10000)
+          }
+        }
       }
       window.__tmEarly = early
     }

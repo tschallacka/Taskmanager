@@ -817,7 +817,8 @@ defineExpose({ handleEscape })
               Customer can see
             </button>
           </div>
-          <UpdateComposer
+          <!-- Its text editor loads apart, as the description's does: the thread is there to read without it. -->
+          <LazyUpdateComposer
             ref="composer"
             v-model="draft"
             :placeholder="readonly || commentVisibility === 'customer' ? 'Write to the team and the customer…' : 'Add an internal comment…'"

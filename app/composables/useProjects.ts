@@ -4,13 +4,14 @@ import { realtimeHeaders } from '~/composables/useRealtime'
 import { mergeCommentPages } from '~/utils/commentMerge'
 import { applyLiveComment } from '~/utils/commentWindowLive'
 import { BOARD_LOAD_TIMEOUT_MS, boardLoadStateAfter, withTimeout, type BoardLoadError } from '~/utils/boardLoad'
-import { clearCustomFields, ingestBoardFields, mergeBoardFieldValues } from '~/composables/useCustomFields'
+import { boardFieldsOf, clearCustomFields, ingestBoardFields, mergeBoardFieldValues } from '~/composables/useCustomFields'
 import type { FieldValues, ProjectField } from '~/composables/useCustomFields'
 import { matchesTagRequirements, type TagRequirement } from '#shared/utils/tags'
 import { isBoardFiltering, matchesBoardFilter } from '~/utils/boardFilter'
 import { countOpenTasks } from '~/utils/projectKind'
 import { createGeneration } from '~/utils/requestGeneration'
-import { earlyJson } from '~/utils/earlyFetch'
+import { earlyJson, keptJson } from '~/utils/earlyFetch'
+import { dropKept, dropPicture, keep } from '~/utils/kept'
 import {
   addTask, applyChanges, chainIds, createWriteQueue, dropTask, moveCard, moveUnder, newRowId, patchColumn, patchTask, placeColumn, putTask, slotBetween,
   type BoardRows, type RowsChange
@@ -525,7 +526,56 @@ function setServerBoard(rows: Rows | null, trashed = 0) {
   _serverRows = rows
   _serverTrashed = trashed
   drawBoard()
+  if (rows) keepBoardSoon()
+  else _shownFromDevice.value = null
 }
+
+// ─── Kept on this device ────────────────────────────────────
+
+// What the next visit draws first (utils/kept.ts): the board under the address the page asks it at.
+interface KeptBoard {
+  board: BoardPayload
+  people: ProjectPerson[]
+  project: Project | null
+}
+interface TextAnswer { id: string, description: string, updatedAt: number }
+const PROJECTS_PATH = '/api/projects'
+const KEEP_AFTER_MS = 1500
+let _keepTimer: ReturnType<typeof setTimeout> | null = null
+// The board on screen that came from the device and has not been confirmed by the server yet.
+const _shownFromDevice = ref<string | null>(null)
+
+function keepBoardSoon() {
+  if (_keepTimer) clearTimeout(_keepTimer)
+  _keepTimer = setTimeout(keepBoard, KEEP_AFTER_MS)
+}
+
+function keepBoard() {
+  _keepTimer = null
+  const id = _activeProjectId.value
+  // Only what the server has confirmed: not a board from the device, not one with its trash showing, not a change still waiting.
+  if (!id || !_serverRows || _shownFromDevice.value === id || _showTrashed.value) return
+  const kept: KeptBoard = {
+    board: {
+      ..._serverRows,
+      commentCounts: _commentCounts.value,
+      githubBadges: _githubBadges.value,
+      crewBoard: _crewBoard.value,
+      shareAdmin: _shareAdmin.value,
+      linkedCrews: _linkedCrews.value,
+      members: _boardMembers.value,
+      watching: _boardWatching.value,
+      ...boardFieldsOf(id),
+      trashedCount: _serverTrashed
+    },
+    people: _people.value,
+    project: _projects.value.find(project => project.id === id) ?? _archivedActive.value
+  }
+  void keep(boardAddress(id), kept)
+}
+
+// The page asks for the same address before the app is there (spa-loading-template.html).
+const boardAddress = (id: string) => `/api/projects/${id}/board?small=1`
 
 function drawTaskRows() {
   const changes = _waiting.flatMap(write => write.row ?? [])
@@ -552,6 +602,7 @@ function keepSaved(saved: SavedTask): ProjectTask {
 }
 
 function ingestBoard(projectId: string, board: BoardPayload) {
+  _shownFromDevice.value = null
   _boardReads.value++
   setServerBoard({
     columns: board.columns,
@@ -571,7 +622,10 @@ function ingestBoard(projectId: string, board: BoardPayload) {
 // Puts a saved change in the server's rows: the open board's, or those of a board left in the meantime.
 function commit(projectId: string, change: Change) {
   if (projectId === _activeProjectId.value) {
-    if (_serverRows) _serverRows = change(_serverRows)
+    if (_serverRows) {
+      _serverRows = change(_serverRows)
+      keepBoardSoon()
+    }
     return
   }
   const cached = _boardCache.get(projectId)
@@ -700,6 +754,13 @@ export function trackInitialProjects(load: Promise<unknown>) {
   _initialProjects = load
 }
 
+/** The project list as the server just gave it, for the screen and for the next visit. */
+export function takeProjects(projects: Project[]) {
+  _projects.value = projects
+  reindexSearch()
+  void keep(PROJECTS_PATH, projects)
+}
+
 // The flat task list is not part of the start: ensureTasks() fetches it the first time a screen or the search reads it.
 export function initProjectsStore(
   projects: Project[],
@@ -725,7 +786,7 @@ export function useProjects() {
   const isReadOnlyBoard = computed(() => activeProject.value?.readOnly === true)
 
   async function load() {
-    _projects.value = await $fetch<Project[]>('/api/projects')
+    takeProjects(await $fetch<Project[]>('/api/projects'))
     reindexSearch()
     _ready.value = true
   }
@@ -772,13 +833,25 @@ export function useProjects() {
   // card. Concurrent callers share one request; what is kept already and still current is not asked for again.
   async function loadTaskText(id: string): Promise<void> {
     const row = findTask(id)
-    if (row && isTextCurrent(id, row.updatedAt)) return
+    // A row from the device is as old as its text: that they agree says nothing, so the server is asked.
+    if (row && _shownFromDevice.value === null && isTextCurrent(id, row.updatedAt)) return
     const asked = _textRequests.get(id)
     if (asked) return asked
     const token = _generation.begin()
+    const path = `/api/tasks/${id}`
+    if (!taskText(id)) {
+      // The text of the last visit shows in the meantime. The editor waits for the server's (TaskDrawer.vue).
+      void keptJson<TextAnswer>(path).then((kept) => {
+        if (kept && token.isCurrent() && !taskText(id)) keepTaskText(id, kept.description, kept.updatedAt)
+      })
+    }
     const request = taskSaved(id)
-      .then(() => $fetch<{ id: string, description: string, updatedAt: number }>(`/api/tasks/${id}`))
-      .then((answer) => { if (token.isCurrent()) keepTaskText(id, answer.description, answer.updatedAt) })
+      .then(() => earlyJson(path, () => $fetch<TextAnswer>(path)))
+      .then((answer) => {
+        if (!token.isCurrent()) return
+        keepTaskText(id, answer.description, answer.updatedAt)
+        void keep(path, answer)
+      })
       .finally(() => _textRequests.delete(id))
     _textRequests.set(id, request)
     return request
@@ -798,7 +871,8 @@ export function useProjects() {
 
   async function syncBoardTasks(projectId: string, ids: string[]) {
     // With the trash on screen the whole board is read: a trashed card stays where it was.
-    if (!_serverRows || _showTrashed.value) return reloadBoardQuiet(projectId)
+    // A board from the device may have missed more than this, and its own read is on its way.
+    if (!_serverRows || _showTrashed.value || _shownFromDevice.value === projectId) return reloadBoardQuiet(projectId)
     const answered = _answered
     const token = _generation.begin()
     let delta: DeltaPayload
@@ -863,7 +937,7 @@ export function useProjects() {
       $fetch<Project[]>('/api/projects'),
       _tasksLoaded.value ? $fetch<TaskSearchRow[]>('/api/tasks?fields=list') : Promise.resolve(null)
     ])
-    _projects.value = projects
+    takeProjects(projects)
     if (_activeProjectId.value) await refreshArchivedActive(_activeProjectId.value)
     // A team switch during this sync: its task rows are the old team's, so they are dropped.
     if (!token.isCurrent()) return
@@ -1008,8 +1082,7 @@ export function useProjects() {
   // in state to begin with, and when it is shown the rows arrive holding the
   // column and position they had, which is exactly where they should be drawn.
   function boardUrl(id: string) {
-    // The page asks for the same address before the app is there (spa-loading-template.html).
-    return `/api/projects/${id}/board?small=1${_showTrashed.value ? '&trashed=1' : ''}`
+    return `${boardAddress(id)}${_showTrashed.value ? '&trashed=1' : ''}`
   }
 
   // ─── Label colours ────────────────────────────────────────
@@ -1028,6 +1101,22 @@ export function useProjects() {
     })
     upsertProject(updated)
     return updated
+  }
+
+  // The board as this device kept it, drawn while the server's answer is on its way. An answer that is there first wins.
+  async function showKeptBoard(id: string, url: string) {
+    const kept = await keptJson<KeptBoard>(url)
+    if (!kept) return
+    await _initialProjects
+    if (_activeProjectId.value !== id || _serverRows || _showTrashed.value) return
+    // The row says whether this person is a customer of the board, and the list may not have it (an archived board).
+    if (!_projects.value.some(project => project.id === id)) {
+      if (!kept.project) return
+      _archivedActive.value = kept.project
+    }
+    _people.value = kept.people
+    ingestBoard(id, kept.board)
+    _shownFromDevice.value = id
   }
 
   async function loadBoard(id: string) {
@@ -1062,6 +1151,7 @@ export function useProjects() {
       const answered = _answered
       const url = boardUrl(id)
       const peopleUrl = `/api/projects/${id}/people`
+      if (!_serverRows) void showKeptBoard(id, url)
       const [board, people] = await Promise.all([
         // A request that never completes is a failure after the timeout, not a spinner (boardLoad.ts).
         withTimeout(earlyJson(url, () => $fetch<BoardPayload>(url)), BOARD_LOAD_TIMEOUT_MS),
@@ -1076,13 +1166,25 @@ export function useProjects() {
         // A board shown from memory is newer than an answer that left before one of this person's changes was saved.
         if (answered === _answered || !_serverRows) ingestBoard(id, board)
         if (answered !== _answered) void reloadBoardQuiet(id)
+        // The people came with it, and the kept copy has them too.
+        keepBoardSoon()
       }
       _boardLoadError.value = boardLoadStateAfter(_boardLoadError.value, { type: 'loaded' })
       return board
     } catch (error) {
       // A failure keeps the reason for the page's sentence, and the error still goes to the caller.
       const failure = error as { statusCode?: number, status?: number } | null
-      _boardLoadError.value = boardLoadStateAfter(_boardLoadError.value, { type: 'fail', status: failure?.statusCode ?? failure?.status ?? null })
+      const status = failure?.statusCode ?? failure?.status ?? null
+      if (status === 403 || status === 404) {
+        // Not this person's to see any more: nothing of it stays, on screen or on the device.
+        void dropKept(boardUrl(id))
+        dropPicture(`/projects/${id}`)
+        if (_activeProjectId.value === id && _shownFromDevice.value === id) setServerBoard(null)
+      } else if (_shownFromDevice.value === id && _activeProjectId.value === id && _serverRows) {
+        // No connection, or the server is away: the board of the last visit stays readable. The socket reads it again once it is back.
+        return undefined
+      }
+      _boardLoadError.value = boardLoadStateAfter(_boardLoadError.value, { type: 'fail', status })
       throw error
     } finally {
       _boardLoading.value = false

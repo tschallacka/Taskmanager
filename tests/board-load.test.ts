@@ -55,7 +55,7 @@ test('the store gives the board request a timeout', () => {
 
 test('the store holds the load error: a failed load sets it, a retry clears it, a load clears it', () => {
   const store = readFileSync(new URL('../app/composables/useProjects.ts', import.meta.url), 'utf8')
-  assert.match(store, /boardLoadStateAfter\(_boardLoadError\.value, \{ type: 'fail', status:/)
+  assert.match(store, /boardLoadStateAfter\(_boardLoadError\.value, \{ type: 'fail', status \}\)/)
   assert.match(store, /boardLoadStateAfter\(_boardLoadError\.value, \{ type: 'retry' \}\)/)
   assert.match(store, /boardLoadStateAfter\(_boardLoadError\.value, \{ type: 'loaded' \}\)/)
   assert.match(store, /boardLoadError: _boardLoadError,/)

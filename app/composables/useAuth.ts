@@ -1,5 +1,8 @@
 import { createAuthClient } from 'better-auth/vue'
-import { fetchWithEarly, rememberSignedIn } from '~/utils/earlyFetch'
+import { rememberSignedIn } from '~/utils/earlyFetch'
+import { eraseKept } from '~/utils/kept'
+import { sessionFetch } from '~/utils/keptSession'
+import { isPublicPagePath } from '#shared/utils/publicPaths'
 import { createSessionCache } from '~/utils/sessionCache'
 import { readSessionFromStore, type SessionAnswer, type SessionValue } from '~/utils/sessionRead'
 import { emailOTPClient, genericOAuthClient, inferAdditionalFields, organizationClient, twoFactorClient } from 'better-auth/client/plugins'
@@ -7,8 +10,20 @@ import { passkeyClient } from '@better-auth/passkey/client'
 
 const authClient = createAuthClient({
   baseURL: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000',
-  // The first session read uses the request the page started before this code arrived (utils/earlyFetch.ts).
-  fetchOptions: { customFetchImpl: fetchWithEarly },
+  // The first session read uses the request the page started before this code arrived (utils/earlyFetch.ts), and starts on the
+  // session of the last visit while that is on its way (utils/keptSession.ts).
+  fetchOptions: {
+    customFetchImpl: sessionFetch({
+      fresh: (body) => {
+        const { session } = authClient.$store.atoms
+        session?.set({ ...session.get(), data: body, error: null, isPending: false })
+      },
+      over: () => {
+        rememberSignedIn(false)
+        if (!isPublicPagePath(window.location.pathname) && window.location.pathname !== '/login') window.location.replace('/login')
+      }
+    })
+  },
   plugins: [
     organizationClient(),
     twoFactorClient(),
@@ -52,8 +67,10 @@ export function useAuth() {
   }
 
   async function signOut() {
-    await authClient.signOut()
+    // First, so nothing of this person is left on the device even when the request fails.
     rememberSignedIn(false)
+    await eraseKept()
+    await authClient.signOut()
     window.location.href = '/login'
   }
 

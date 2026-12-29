@@ -249,13 +249,61 @@ watch(drawerTaskId, (id) => {
 })
 
 // Opens a card's panel. A comment, when given, stays in the path (/projects/<id>/<task>/<comment>), so the panel jumps to it.
+// The click is answered in the next frame with the panel's title and text (TaskPanelPreview.vue); the panel is built after
+// that frame is on screen, and takes its place.
+const previewTask = shallowRef<ProjectTask | null>(null)
+let previewTimer: ReturnType<typeof setTimeout> | null = null
+function endPreview() {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewTimer = null
+  previewTask.value = null
+}
+onBeforeUnmount(endPreview)
 function openDrawerTask(taskId: string, commentId?: string | null) {
-  navigateTo({ path: taskPanelPath(String(route.params.id), taskId, commentId), query: queryWithoutTask(route.query) })
+  const open = () => navigateTo({ path: taskPanelPath(String(route.params.id), taskId, commentId), query: queryWithoutTask(route.query) })
+  const task = drawerTaskId.value || !board.value ? null : panelTaskById(taskId, board.value.tasks, subtasks.value)
+  if (!task) return void open()
+  previewTask.value = task
+  // Whatever happens to the panel, the preview does not stay.
+  previewTimer = setTimeout(endPreview, 5000)
+  requestAnimationFrame(() => setTimeout(open))
 }
 
 function closeDrawer() {
   navigateTo({ path: taskPanelPath(String(route.params.id)), query: queryWithoutTask(route.query) }, { replace: true })
 }
+
+// ─── The picture of the last visit ─────────────────────────
+
+// Until the board is drawn the page shows how it looked last time (utils/pagePicture.ts). A card that was clicked on the
+// picture opens as soon as the board is there.
+onMounted(() => {
+  const stop = watch(() => Boolean(board.value) || loadFailed.value, (drawn) => {
+    if (!drawn) return
+    nextTick(() => {
+      stop()
+      requestAnimationFrame(() => {
+        const clicked = endPicture()
+        if (clicked && !drawerTaskId.value) openDrawerTask(clicked)
+      })
+    })
+  }, { immediate: true })
+})
+// A new one is taken once the board has been still for a moment: of the board alone, as an address without extras opens it.
+let pictureTimer: ReturnType<typeof setTimeout> | null = null
+watch([board, () => route.fullPath, boardFiltering, showTrashed], () => {
+  if (pictureTimer) clearTimeout(pictureTimer)
+  pictureTimer = setTimeout(() => {
+    const path = `/projects/${projectId.value}`
+    if (!board.value || loadFailed.value || route.fullPath !== path || boardFiltering.value || showTrashed.value) return
+    const take = () => void takePicture(path)
+    if ('requestIdleCallback' in window) requestIdleCallback(take, { timeout: 5000 })
+    else take()
+  }, 3000)
+}, { immediate: true })
+onBeforeUnmount(() => {
+  if (pictureTimer) clearTimeout(pictureTimer)
+})
 
 // The old deep link ?task=<id>[&comment=<id>] (outside links, saved bookmarks) is rewritten to the path form, once. The
 // comment stays in the query, so the panel can jump to it; the panel removes it after the jump.
@@ -1108,6 +1156,11 @@ useSeoMeta({
       v-if="panelWanted"
       :task="drawerTask"
       @close="closeDrawer"
+      @shown="endPreview"
+    />
+    <KanbanTaskPanelPreview
+      v-if="previewTask"
+      :task="previewTask"
     />
   </div>
 </template>
