@@ -174,7 +174,11 @@ const loadFailStatus = ref<number | null>(null)
 // The team a board that will not open here belongs to, when the caller is in that team.
 const teamHint = ref<{ teamId: string, teamName: string } | null>(null)
 
-async function openBoard(id: string) {
+const { switchWorkspace, switchToBoard } = useWorkspace()
+// The board the workspace was last switched for (openBoard).
+let switchedFor: string | null = null
+
+async function openBoard(id: string): Promise<void> {
   loadFailed.value = false
   loadInvalidId.value = false
   loadFailStatus.value = null
@@ -185,6 +189,12 @@ async function openBoard(id: string) {
     // Deleted in another tab, a board from a workspace this session no longer has, or a request that timed out:
     // the spinner must never stay. The sentence says which (boardLoadMessage).
     const failure = error as { statusCode?: number, status?: number } | null
+    // A link to a board in another workspace of this person opens it there, instead of asking them to switch first. Once per
+    // board, so a board that still does not open shows its sentence.
+    if ((failure?.statusCode ?? failure?.status) === 404 && switchedFor !== id) {
+      switchedFor = id
+      if (await switchToBoard(id).catch(() => false) && projectId.value === id) return openBoard(id)
+    }
     loadFailStatus.value = failure?.statusCode ?? failure?.status ?? null
     loadFailed.value = true
     teamHint.value = await $fetch<{ teamId: string, teamName: string }>(`/api/projects/${id}/team-hint`).catch(() => null)
@@ -218,6 +228,24 @@ async function switchToHintTeam() {
 const drawerTaskId = computed<string | null>(() => {
   const id = route.params.task
   return typeof id === 'string' && id ? id : null
+})
+
+// The panel's code loads apart from the board: at once for a link to a task, else when the board is drawn, so the first click
+// does not wait for it.
+// It is put on the page only after the page is mounted: a part that is still loading would hold the first frame back.
+const panelWanted = ref(false)
+if (route.params.task || route.query.task) import('~/components/kanban/TaskDrawer.vue').catch(() => {})
+onMounted(() => {
+  if (drawerTaskId.value) {
+    panelWanted.value = true
+    return
+  }
+  onNuxtReady(() => {
+    panelWanted.value = true
+  })
+})
+watch(drawerTaskId, (id) => {
+  if (id) panelWanted.value = true
 })
 
 // Opens a card's panel. A comment, when given, stays in the path (/projects/<id>/<task>/<comment>), so the panel jumps to it.
@@ -339,7 +367,6 @@ const healthChip = computed(() => {
   const status = activeProject.value?.status
   return status ? HEALTH[status] : null
 })
-const { switchWorkspace } = useWorkspace()
 const { refresh: refreshProjects, boardMembers, boardWatching } = useProjects()
 // Who is on the board, for the avatars in the top bar: the members list, four shown and a count after. It comes with the
 // board answer (useProjects), so a visit makes no request of its own for it. A customer sees none.
@@ -1031,7 +1058,8 @@ useSeoMeta({
         />
       </div>
       <template v-else-if="projectId">
-        <KanbanProjectOverviewView
+        <!-- Every view but the board loads its code when it is opened. -->
+        <LazyKanbanProjectOverviewView
           v-if="view === 'overview'"
           :project-id="projectId"
         />
@@ -1041,34 +1069,34 @@ useSeoMeta({
           :project-id="projectId"
           @open-task="openDrawerTask($event)"
         />
-        <KanbanProjectListView
+        <LazyKanbanProjectListView
           v-else-if="view === 'list'"
           @open-task="openDrawerTask($event)"
         />
-        <KanbanProjectTimelineView
+        <LazyKanbanProjectTimelineView
           v-else-if="view === 'timeline'"
           @open-task="openDrawerTask($event)"
         />
-        <KanbanProjectCalendarView
+        <LazyKanbanProjectCalendarView
           v-else-if="view === 'calendar'"
           @open-task="openDrawerTask($event)"
         />
-        <KanbanProjectDashboardView v-else-if="view === 'dashboard'" />
-        <KanbanProjectMessagesView
+        <LazyKanbanProjectDashboardView v-else-if="view === 'dashboard'" />
+        <LazyKanbanProjectMessagesView
           v-else-if="view === 'messages'"
           :project-id="projectId"
           :thread-id="typeof route.query.message === 'string' ? route.query.message : null"
           @show-all="navigateTo({ query: { ...route.query, message: undefined } }, { replace: true })"
         />
-        <KanbanProjectTimeView
+        <LazyKanbanProjectTimeView
           v-else-if="view === 'time'"
           :project-id="projectId"
         />
-        <KanbanProjectSettingsView
+        <LazyKanbanProjectSettingsView
           v-else-if="view === 'settings'"
           :project-id="projectId"
         />
-        <KanbanProjectFilesView
+        <LazyKanbanProjectFilesView
           v-else
           @open-task="openDrawerTask($event)"
         />
@@ -1076,7 +1104,8 @@ useSeoMeta({
     </div>
 
     <!-- Task panel -->
-    <KanbanTaskDrawer
+    <LazyKanbanTaskDrawer
+      v-if="panelWanted"
       :task="drawerTask"
       @close="closeDrawer"
     />

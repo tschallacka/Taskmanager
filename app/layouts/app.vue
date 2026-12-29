@@ -13,6 +13,11 @@ watch(railCollapsed, (value) => {
     localStorage.setItem(RAIL_KEY, value ? '1' : '0')
   } catch { /* no storage here: the choice lasts this visit */ }
 })
+// The search dialog and the chat are not part of the first screen: their code loads once the page is drawn.
+const pageDrawn = ref(false)
+onNuxtReady(() => {
+  pageDrawn.value = true
+})
 </script>
 
 <template>
@@ -86,7 +91,9 @@ watch(railCollapsed, (value) => {
     <!-- The phone's bottom tab bar (9/9). The page above keeps its bottom clear of it at phone width. -->
     <BottomTabBar />
 
-    <SearchModal />
-    <AiChatWidget />
+    <template v-if="pageDrawn">
+      <LazySearchModal />
+      <LazyAiChatWidget />
+    </template>
   </UDashboardGroup>
 </template>

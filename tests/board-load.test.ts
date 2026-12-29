@@ -50,7 +50,7 @@ test('withTimeout rejects a request that never completes, and passes a fast one 
 
 test('the store gives the board request a timeout', () => {
   const store = readFileSync(new URL('../app/composables/useProjects.ts', import.meta.url), 'utf8')
-  assert.match(store, /withTimeout\(\$fetch<BoardPayload>\(boardUrl\(id\)\), BOARD_LOAD_TIMEOUT_MS\)/)
+  assert.match(store, /withTimeout\(earlyJson\(url, \(\) => \$fetch<BoardPayload>\(url\)\), BOARD_LOAD_TIMEOUT_MS\)/)
 })
 
 test('the store holds the load error: a failed load sets it, a retry clears it, a load clears it', () => {

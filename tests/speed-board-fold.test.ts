@@ -11,7 +11,8 @@ test('the board answer carries the top bar people and the notify flag', () => {
   const board = read('server/api/projects/[id]/board.get.ts')
   assert.match(board, /import \{ isWatching \} from '\.\.\/\.\.\/\.\.\/utils\/projectWatchers'/)
   assert.match(board, /import \{ listProjectPeople, vaultRoleOf \} from '\.\.\/\.\.\/\.\.\/utils\/projectMembers'/)
-  assert.match(board, /watching: isCustomer \? false : await isWatching\(id, viewerId\)/)
+  assert.match(board, /isCustomer \? false : isWatching\(id, viewerId\)/)
+  assert.match(board, /\n\s+watching,\n/, 'the answer carries the flag')
   // The members route serves staff only (routeMembers: audience must be 'staff'); the board must not widen that.
   assert.match(board, /const members = project\.audience === 'staff'\n\s+\? await maskEmails\(/, 'the members are for staff only, masked the way the members route masks them')
   assert.match(board, /\n\s+members,\n/, 'the answer carries them')

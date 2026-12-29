@@ -31,7 +31,7 @@ const { activeProject } = useProjects()
     </p>
 
     <p class="text-xs text-muted">
-      To change it, use Share on the board.
+      To change it, open the menu with the customer's name (or Team only) beside the project's name.
     </p>
   </div>
 </template>
