@@ -1,6 +1,7 @@
 import { db } from '../db'
 import { projects, projectTasks } from '../db/schema'
-import { and, eq, asc, desc, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, asc, desc, gt, inArray, isNull, or } from 'drizzle-orm'
+import { askedTaskIds } from '../utils/boardRows'
 import { getProjectAccessFilter } from '../utils/projects'
 import { audienceFor, getUserActiveTeamId } from '../utils/auth-helpers'
 import { memberTeamsOf, realNeighbourIsOpenable, treeNeighbours } from '../utils/boardTree'
@@ -41,19 +42,29 @@ export default defineEventHandler(async (event) => {
 
   // `?fields=counts` is the slim mode the sidebar uses for its open-task counts (Speed, card mwibpggp): the same rows and the same
   // access rules, with only the id, the board and the column. It carries no text, so it is small on a large board.
-  const slim = getQuery(event).fields === 'counts'
+  // `?fields=list` is every row without its description, which is what the app's lists show. `?fields=text` is only the
+  // descriptions, for the search; `since` leaves out those the search has already.
+  // `?ids=` asks for a few tasks: the ones that changed. One that is not in the answer is gone, or not for this person.
+  const query = getQuery(event)
+  const fields = ['counts', 'list', 'text'].includes(String(query.fields)) ? String(query.fields) as 'counts' | 'list' | 'text' : 'full'
+  const asked = askedTaskIds(query.ids)
+  const since = Number(query.since)
   const countFields = {
     id: projectTasks.id,
     projectId: projectTasks.projectId,
     columnId: projectTasks.columnId
   }
-  const fullFields = {
+  const textFields = {
+    id: projectTasks.id,
+    description: projectTasks.description,
+    updatedAt: projectTasks.updatedAt
+  }
+  const listFields = {
     id: projectTasks.id,
     projectId: projectTasks.projectId,
     projectName: projects.name,
     columnId: projectTasks.columnId,
     title: projectTasks.title,
-    description: projectTasks.description,
     tags: projectTasks.tags,
     visibility: projectTasks.visibility,
     assigneeId: projectTasks.assigneeId,
@@ -63,11 +74,13 @@ export default defineEventHandler(async (event) => {
   }
 
   return db
-    .select(slim ? countFields : fullFields)
+    .select({ counts: countFields, list: listFields, text: textFields, full: { ...listFields, description: projectTasks.description } }[fields])
     .from(projectTasks)
     .innerJoin(projects, eq(projects.id, projectTasks.projectId))
     .where(and(
       inArray(projectTasks.projectId, allProjects.map(p => p.id)),
+      asked ? inArray(projectTasks.id, asked) : undefined,
+      Number.isFinite(since) && since > 0 ? gt(projectTasks.updatedAt, since) : undefined,
       staffProjectIds.length === allProjects.length
         ? undefined
         : or(

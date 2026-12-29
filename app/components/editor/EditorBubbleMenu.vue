@@ -124,8 +124,20 @@ function onEditorFocus() {
   linkEditing.value = false
 }
 
-onMounted(() => props.editor.on('focus', onEditorFocus))
-onBeforeUnmount(() => props.editor.off('focus', onEditorFocus))
+// The formatting toolbar is most of what an editor is made of, so it is built with the first selection and kept.
+const toolbarWanted = ref(false)
+function onSelection() {
+  if (!props.editor.state.selection.empty) toolbarWanted.value = true
+}
+
+onMounted(() => {
+  props.editor.on('focus', onEditorFocus)
+  props.editor.on('selectionUpdate', onSelection)
+})
+onBeforeUnmount(() => {
+  props.editor.off('focus', onEditorFocus)
+  props.editor.off('selectionUpdate', onSelection)
+})
 
 defineExpose({ editLink })
 
@@ -264,7 +276,7 @@ const items = computed<EditorItem[][]>(() => [[
 
       <!-- Selected text -->
       <UEditorToolbar
-        v-else
+        v-else-if="toolbarWanted"
         :editor="editor"
         :items="items"
       >

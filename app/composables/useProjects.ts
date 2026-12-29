@@ -4,7 +4,7 @@ import { realtimeHeaders } from '~/composables/useRealtime'
 import { mergeCommentPages } from '~/utils/commentMerge'
 import { applyLiveComment } from '~/utils/commentWindowLive'
 import { BOARD_LOAD_TIMEOUT_MS, boardLoadStateAfter, withTimeout, type BoardLoadError } from '~/utils/boardLoad'
-import { clearCustomFields, ingestBoardFields } from '~/composables/useCustomFields'
+import { clearCustomFields, ingestBoardFields, mergeBoardFieldValues } from '~/composables/useCustomFields'
 import type { FieldValues, ProjectField } from '~/composables/useCustomFields'
 import { matchesTagRequirements, type TagRequirement } from '#shared/utils/tags'
 import { isBoardFiltering, matchesBoardFilter } from '~/utils/boardFilter'
@@ -15,6 +15,9 @@ import {
   addTask, applyChanges, chainIds, createWriteQueue, dropTask, moveCard, moveUnder, newRowId, patchColumn, patchTask, placeColumn, putTask, slotBetween,
   type BoardRows, type RowsChange
 } from '~/utils/boardWrites'
+import { applyBoardDelta, type BoardDelta } from '~/utils/boardDelta'
+import { forgetTaskTexts, isTextCurrent, keepTaskText, taskText } from '~/utils/taskTexts'
+import { taskCardOf, type TaskCard } from '#shared/utils/taskCard'
 
 // A permalink's window as the API returns it (server/utils/commentWindow.ts): the comments and what is left either side.
 interface CommentWindowPage {
@@ -106,7 +109,8 @@ export interface ProjectTask {
   projectId: string
   columnId: string
   title: string
-  description: string
+  // What the board shows of the description. The text itself is kept apart (utils/taskTexts.ts) and read when the task is opened.
+  card?: TaskCard
   tags: string[]
   visibility?: Visibility
   assigneeId?: string | null
@@ -125,6 +129,9 @@ export interface ProjectTask {
   blocked?: boolean
   blockedBy?: string[]
 }
+
+/** A task as a write answers it: with its description. */
+export type SavedTask = ProjectTask & { description: string }
 
 /** Someone a task on the open board can be assigned to. */
 export interface ProjectPerson {
@@ -178,7 +185,6 @@ export interface TaskSearchRow {
   projectName: string
   columnId: string
   title: string
-  description: string
   tags: string[]
   assigneeId?: string | null
   dueOn?: string | null
@@ -210,6 +216,9 @@ interface BoardPayload {
   // something to look at before the user has gone looking.
   trashedCount: number
 }
+
+// A few changed tasks, for the board that is on screen (server/utils/boardChanges.ts).
+type DeltaPayload = BoardDelta<ProjectTask> & Pick<Required<BoardPayload>, 'commentCounts' | 'githubBadges' | 'fieldValues' | 'trashedCount'>
 
 // One GitHub item on a task, as the card shows it. Built by the board endpoint.
 export interface GithubBadge {
@@ -412,7 +421,7 @@ function toSearchDoc(row: TaskSearchRow): ProjectSearchDoc {
     type: 'task',
     name: row.projectName,
     title: row.title,
-    descriptionText: row.description.replace(/<[^>]+>/g, ' ')
+    descriptionText: (taskText(row.id)?.html ?? '').replace(/<[^>]+>/g, ' ')
   }
 }
 
@@ -432,7 +441,7 @@ function reindexSearch() {
   for (const p of _projects.value) {
     index(`project:${p.id}`, p.name, () => ({ id: `project:${p.id}`, type: 'project', name: p.name, title: p.name, descriptionText: '' }))
   }
-  for (const t of _allTasks.value) index(`task:${t.id}`, `${t.updatedAt}:${t.title}:${t.projectName}`, () => toSearchDoc(t))
+  for (const t of _allTasks.value) index(`task:${t.id}`, `${taskText(t.id)?.updatedAt}:${t.title}:${t.projectName}`, () => toSearchDoc(t))
   for (const id of [..._indexed.keys()]) {
     if (seen.has(id)) continue
     search.discard(id)
@@ -480,6 +489,15 @@ const _queue = createWriteQueue((waiting) => {
 const WRITE_TIMEOUT_MS = 30_000
 // Tasks made here that the server does not have yet, for the reads that need it to.
 const _creating = new Map<string, Promise<unknown>>()
+const _textRequests = new Map<string, Promise<void>>()
+// The newest description the search has.
+let _textsSince = 0
+
+/** A per-task record with the named tasks as the answer has them: one it does not name has nothing any more. */
+function withChanges<V>(current: Record<string, V>, ids: string[], fresh: Record<string, V>): Record<string, V> {
+  const changed = new Set(ids)
+  return { ...Object.fromEntries(Object.entries(current).filter(([id]) => !changed.has(id))), ...fresh }
+}
 // Comments the server does not have yet, so a thread read in the meantime keeps them.
 const _unsentComments = new Map<string, TaskComment>()
 let _reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -521,12 +539,24 @@ function setTaskRows(rows: TaskSearchRow[]) {
   drawTaskRows()
 }
 
+// The board leaves empty values out of its rows.
+function readRow(row: ProjectTask): ProjectTask {
+  return row.tags ? row : { ...row, tags: [] }
+}
+
+/** A write's answer as a row: its description goes to the texts, and the row keeps what a card shows of it. */
+function keepSaved(saved: SavedTask): ProjectTask {
+  const { description, ...row } = saved
+  keepTaskText(saved.id, description ?? '', saved.updatedAt)
+  return { ...row, card: taskCardOf(description) }
+}
+
 function ingestBoard(projectId: string, board: BoardPayload) {
   _boardReads.value++
   setServerBoard({
     columns: board.columns,
-    tasks: reconcileTasks(_serverRows?.tasks, board.tasks),
-    subtasks: reconcileTasks(_serverRows?.subtasks, board.subtasks ?? [])
+    tasks: reconcileTasks(_serverRows?.tasks, board.tasks.map(readRow)),
+    subtasks: reconcileTasks(_serverRows?.subtasks, (board.subtasks ?? []).map(readRow))
   }, board.trashedCount ?? 0)
   _commentCounts.value = board.commentCounts ?? {}
   _githubBadges.value = board.githubBadges ?? {}
@@ -620,7 +650,6 @@ function upsertSearchRow(task: ProjectTask) {
     projectName: project?.name ?? '',
     columnId: task.columnId,
     title: task.title,
-    description: task.description,
     tags: task.tags ?? [],
     assigneeId: task.assigneeId ?? null,
     dueOn: task.dueOn ?? null,
@@ -707,7 +736,7 @@ export function useProjects() {
     if (!_tasksRequest) {
       const token = _generation.begin()
       _tasksFailed.value = false
-      const request: Promise<void> = $fetch<TaskSearchRow[]>('/api/tasks')
+      const request: Promise<void> = $fetch<TaskSearchRow[]>('/api/tasks?fields=list')
         .then((tasks) => {
           // A team switch started while this was in flight: these rows are the old team's, so they are not applied.
           if (!token.isCurrent()) return
@@ -725,6 +754,85 @@ export function useProjects() {
       _tasksRequest = request
     }
     await _tasksRequest
+  }
+
+  // The descriptions of every task, for the search: all of them the first time, and after that only what changed since.
+  async function ensureTaskTexts() {
+    const token = _generation.begin()
+    const rows = await $fetch<{ id: string, description: string, updatedAt: number }[]>('/api/tasks', { query: { fields: 'text', since: _textsSince } })
+    if (!token.isCurrent()) return
+    for (const row of rows) {
+      keepTaskText(row.id, row.description, row.updatedAt)
+      _textsSince = Math.max(_textsSince, row.updatedAt)
+    }
+    reindexSearch()
+  }
+
+  // The description of one task, for its panel. Asked for when it is opened, or a moment before, when the pointer is on its
+  // card. Concurrent callers share one request; what is kept already and still current is not asked for again.
+  async function loadTaskText(id: string): Promise<void> {
+    const row = findTask(id)
+    if (row && isTextCurrent(id, row.updatedAt)) return
+    const asked = _textRequests.get(id)
+    if (asked) return asked
+    const token = _generation.begin()
+    const request = taskSaved(id)
+      .then(() => $fetch<{ id: string, description: string, updatedAt: number }>(`/api/tasks/${id}`))
+      .then((answer) => { if (token.isCurrent()) keepTaskText(id, answer.description, answer.updatedAt) })
+      .finally(() => _textRequests.delete(id))
+    _textRequests.set(id, request)
+    return request
+  }
+
+  // A few tasks changed elsewhere: only they are read, on the open board and in the flat list.
+  async function syncTasks(projectId: string, ids: string[]) {
+    const work: Promise<unknown>[] = []
+    if (projectId === _activeProjectId.value) work.push(syncBoardTasks(projectId, ids))
+    else {
+      // The board is read again when it is opened, so what is kept of it only has to be good enough for a moment.
+      work.push(syncListRows(ids))
+    }
+    touchProject(projectId)
+    await Promise.all(work)
+  }
+
+  async function syncBoardTasks(projectId: string, ids: string[]) {
+    // With the trash on screen the whole board is read: a trashed card stays where it was.
+    if (!_serverRows || _showTrashed.value) return reloadBoardQuiet(projectId)
+    const answered = _answered
+    const token = _generation.begin()
+    let delta: DeltaPayload
+    try {
+      delta = await $fetch<DeltaPayload>(`/api/projects/${projectId}/board`, { query: { tasks: ids.join(',') } })
+    } catch {
+      return reloadBoardQuiet(projectId)
+    }
+    if (!token.isCurrent() || _activeProjectId.value !== projectId || !_serverRows) return
+    if (answered !== _answered || _showTrashed.value) return reloadSoon(projectId)
+    const { rows, gone, complete } = applyBoardDelta(_serverRows, ids, { ...delta, tasks: delta.tasks.map(readRow), subtasks: delta.subtasks.map(readRow) })
+    const changed = [...delta.tasks, ...delta.subtasks].map(row => row.id)
+    _boardReads.value++
+    setServerBoard(rows, delta.trashedCount)
+    _commentCounts.value = withChanges(_commentCounts.value, [...changed, ...gone], delta.commentCounts)
+    _githubBadges.value = withChanges(_githubBadges.value, [...changed, ...gone], delta.githubBadges)
+    mergeBoardFieldValues(projectId, [...changed, ...gone], delta.fieldValues)
+    for (const row of delta.tasks) upsertSearchRow(readRow(row))
+    for (const id of gone) removeSearchRow(id)
+    if (!complete) void reloadBoardQuiet(projectId)
+  }
+
+  // The flat list or the sidebar's counts, whichever is in use.
+  async function syncListRows(ids: string[]) {
+    const fields = _tasksLoaded.value ? 'list' : _countsLoaded.value ? 'counts' : null
+    if (!fields) return
+    const token = _generation.begin()
+    const rows = await $fetch<(TaskSearchRow | TaskCountRow)[]>('/api/tasks', { query: { fields, ids: ids.join(',') } })
+    if (!token.isCurrent()) return
+    const asked = new Set(ids)
+    if (fields === 'list') {
+      setTaskRows([...rows as TaskSearchRow[], ..._serverTaskRows.filter(row => !asked.has(row.id))].sort((a, b) => b.updatedAt - a.updatedAt))
+      reindexSearch()
+    } else _countRows.value = [..._countRows.value.filter(row => !asked.has(row.id)), ...rows as TaskCountRow[]]
   }
 
   // The sidebar's open counts, fetched once from the slim mode of the flat list. A loaded full list already has them, so it
@@ -753,7 +861,7 @@ export function useProjects() {
     const answered = _answered
     const [projects, tasks] = await Promise.all([
       $fetch<Project[]>('/api/projects'),
-      _tasksLoaded.value ? $fetch<TaskSearchRow[]>('/api/tasks') : Promise.resolve(null)
+      _tasksLoaded.value ? $fetch<TaskSearchRow[]>('/api/tasks?fields=list') : Promise.resolve(null)
     ])
     _projects.value = projects
     if (_activeProjectId.value) await refreshArchivedActive(_activeProjectId.value)
@@ -763,7 +871,7 @@ export function useProjects() {
       // One of this person's changes was saved while the list was on its way: the list may be from before it.
       if (answered !== _answered) {
         const latest = _answered
-        const again = await $fetch<TaskSearchRow[]>('/api/tasks')
+        const again = await $fetch<TaskSearchRow[]>('/api/tasks?fields=list')
         if (!token.isCurrent()) return
         // Still saving: the rows on screen are newer than any list. The next news brings the rest.
         if (latest === _answered) setTaskRows(again)
@@ -784,6 +892,8 @@ export function useProjects() {
     // Team switch: drop per-project board state, filters do not carry over.
     setServerBoard(null)
     _boardCache.clear()
+    forgetTaskTexts()
+    _textsSince = 0
     clearCustomFields()
     _people.value = []
     _commentCounts.value = {}
@@ -898,7 +1008,8 @@ export function useProjects() {
   // in state to begin with, and when it is shown the rows arrive holding the
   // column and position they had, which is exactly where they should be drawn.
   function boardUrl(id: string) {
-    return _showTrashed.value ? `/api/projects/${id}/board?trashed=1` : `/api/projects/${id}/board`
+    // The page asks for the same address before the app is there (spa-loading-template.html).
+    return `/api/projects/${id}/board?small=1${_showTrashed.value ? '&trashed=1' : ''}`
   }
 
   // ─── Label colours ────────────────────────────────────────
@@ -1138,7 +1249,8 @@ export function useProjects() {
   // the user is not looking at, and loadBoard would swap the board under them
   // while the route still points at the old one.
   function fetchBoard(projectId: string) {
-    return $fetch<BoardPayload>(`/api/projects/${projectId}/board`)
+    // The full form: the chat reads the descriptions.
+    return $fetch<BoardPayload & { tasks: SavedTask[] }>(`/api/projects/${projectId}/board`)
   }
 
   function isTrashed(row: { deletedAt?: number | null }) {
@@ -1170,12 +1282,13 @@ export function useProjects() {
   // edited at once, and those changes wait their turn behind it.
   async function addRow(task: ProjectTask, body: Record<string, unknown>) {
     const { projectId, id } = task
-    const request = write({ projectId, change: addTask(task) }, [boardKey(projectId), taskKey(id)], () => $fetch<ProjectTask>(`/api/projects/${projectId}/tasks`, {
+    const request = write({ projectId, change: addTask(task) }, [boardKey(projectId), taskKey(id)], () => $fetch<SavedTask>(`/api/projects/${projectId}/tasks`, {
       method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS,
       body: { ...body, id }
     }), (saved) => {
-      commit(projectId, putTask(saved))
-      upsertSearchRow(saved)
+      const row = keepSaved(saved)
+      commit(projectId, putTask(row))
+      upsertSearchRow(row)
     })
     _creating.set(id, request.catch(() => {}))
     try {
@@ -1190,13 +1303,13 @@ export function useProjects() {
   function draftTask(projectId: string, columnId: string, title: string, id: string): ProjectTask {
     const now = Date.now()
     return {
-      id, projectId, columnId, title: title.trim() || 'Untitled', description: '', tags: [], visibility: 'customer',
+      id, projectId, columnId, title: title.trim() || 'Untitled', tags: [], visibility: 'customer',
       assigneeId: null, dueOn: null, startOn: null, completedAt: null, parentTaskId: null, position: 0, createdAt: now, updatedAt: now
     }
   }
 
   async function createTask(projectId: string, columnId: string, title: string, description = '', tags: string[] = []) {
-    return addRow({ ...draftTask(projectId, columnId, title, newRowId()), description, tags }, { columnId, title, description, tags })
+    return addRow({ ...draftTask(projectId, columnId, title, newRowId()), card: taskCardOf(description), tags }, { columnId, title, description, tags })
   }
 
   async function createSubtask(projectId: string, parentTaskId: string, title: string, id = newRowId()) {
@@ -1230,9 +1343,10 @@ export function useProjects() {
   // One change to a task that exists. Changes to one task go out in order; a move also waits for the board's other moves,
   // since the server places it by its neighbours.
   async function sendTask(id: string, body: Record<string, unknown>, change: Change, row?: WaitingWrite['row'], alsoAfter: string[] = []) {
-    const task = await write({ projectId: projectOfTask(id), change, row }, [taskKey(id), ...alsoAfter], () => $fetch<ProjectTask>(`/api/tasks/${id}`, {
+    const task = await write({ projectId: projectOfTask(id), change, row }, [taskKey(id), ...alsoAfter], () => $fetch<SavedTask>(`/api/tasks/${id}`, {
       method: 'PUT', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS, body
-    }), (saved) => {
+    }), (answer) => {
+      const saved = keepSaved(answer)
       // Asked before the answer is put in: a place other than the one worked out here means the server spread the list out,
       // which moved rows this answer says nothing about.
       const expected = alsoAfter.length && saved.projectId === _activeProjectId.value && _serverRows
@@ -1300,12 +1414,13 @@ export function useProjects() {
       }
     }
     const res = await write({ projectId, change, trash: -1 }, [taskKey(id), boardKey(projectId)],
-      () => $fetch<{ ok: boolean, task: ProjectTask, restoredColumn: string | null }>(`/api/tasks/${id}/restore`, {
+      () => $fetch<{ ok: boolean, task: SavedTask, restoredColumn: string | null }>(`/api/tasks/${id}/restore`, {
         method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS
       }), (answer) => {
-        if (projectId) commit(projectId, rows => answer.task ? putTask<ProjectTask, ProjectColumn>(answer.task)(change(rows)) : change(rows))
+        const row = answer.task && keepSaved(answer.task)
+        if (projectId) commit(projectId, rows => row ? putTask<ProjectTask, ProjectColumn>(row)(change(rows)) : change(rows))
         if (projectId === _activeProjectId.value) _serverTrashed = Math.max(0, _serverTrashed - 1)
-        if (answer.task) upsertSearchRow(answer.task)
+        if (row) upsertSearchRow(row)
       })
     _justTrashed.delete(id)
     // Its column may have come back with it, and the cards beside it may have moved over.
@@ -1557,6 +1672,9 @@ export function useProjects() {
     commentsTaskId: _commentsTaskId,
     load,
     ensureTasks,
+    ensureTaskTexts,
+    loadTaskText,
+    syncTasks,
     refresh,
     syncProjects,
     reloadBoardQuiet,

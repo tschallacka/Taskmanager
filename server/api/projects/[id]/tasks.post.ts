@@ -93,6 +93,6 @@ export default defineEventHandler(async (event) => {
   // The rules hear about the new task once it is saved, and a subtask counts too.
   await fireRules({ type: 'task_added', projectId: projectRow.id, taskId: task.id, actorId: event.context.session.user.id, actorIsAgent: false, detail: null }, newRuleChain()).catch(() => {})
 
-  await publishFromEvent(event, { type: 'board', projectId: projectRow.id })
+  await publishFromEvent(event, { type: 'board', projectId: projectRow.id, taskIds: [task.id] })
   return task
 })

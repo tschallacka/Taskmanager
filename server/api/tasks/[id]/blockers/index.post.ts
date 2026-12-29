@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
   const result = await addBlocker(project.id, task.id, blockerId, { userId: event.context.session.user.id, audience: project.audience })
   if (!result.ok) throw createError({ statusCode: STATUS[result.reason], message: result.message })
 
-  await publishFromEvent(event, { type: 'board', projectId: project.id })
+  await publishFromEvent(event, { type: 'board', projectId: project.id, taskIds: [task.id] })
   setResponseStatus(event, 201)
   return result.link
 })

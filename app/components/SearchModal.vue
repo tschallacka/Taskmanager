@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { relativeTime } from '~/composables/useRelativeTime'
 import { tagChipClass } from '~/utils/tagColors'
+import { taskText } from '~/utils/taskTexts'
 import { expandTagToken, type TagRequirement } from '#shared/utils/tags'
 
-const { searchBoards, allTasks, ensureTasks, tasksLoaded, tasksFailed } = useProjects()
+const { searchBoards, allTasks, ensureTasks, ensureTaskTexts, tasksLoaded, tasksFailed } = useProjects()
 
 const open = useSearchModal()
 const query = ref('')
@@ -45,7 +46,12 @@ const matchedTags = computed(() => new Set(tagFilters.value.flat()))
 const hasQuery = computed(() => parsed.value.text.trim().length > 0)
 const isFiltered = computed(() => hasQuery.value || tagFilters.value.length > 0)
 
-const boardResults = computed(() => searchBoards(parsed.value.text, tagFilters.value))
+// The index is not reactive, so the results are asked for again once it has the descriptions.
+const textsRead = ref(0)
+const boardResults = computed(() => {
+  void textsRead.value
+  return searchBoards(parsed.value.text, tagFilters.value)
+})
 
 // Autocomplete for the trailing "#par" token. It is a shortcut now rather than
 // a requirement — the partial already filters on its own.
@@ -68,10 +74,20 @@ watch(open, (v) => {
   if (v) {
     query.value = ''
     highlighted.value = 0
-    // The search reads every task: the first open fetches the list (once).
-    ensureTasks().catch(() => {})
+    // The search reads every task: the first open fetches the list (once). Titles are found as soon as it is there; the
+    // descriptions follow, all of them the first time and after that what changed.
+    void readTasks()
   }
 })
+async function readTasks() {
+  try {
+    await ensureTasks()
+    await ensureTaskTexts()
+    textsRead.value++
+  } catch {
+    // The list says so itself (tasksFailed); without the descriptions the titles are still found.
+  }
+}
 
 // ─── Actions ─────────────────────────────────────────────────
 
@@ -113,7 +129,7 @@ const rows = computed<Row[]>(() => {
       section: filtered ? 'Tasks' : 'Recent tasks',
       icon: 'i-lucide-square-kanban',
       title: task.title,
-      snippet: hasQuery.value ? smartSnippet(task.description) : undefined,
+      snippet: hasQuery.value ? smartSnippet(taskText(task.id)?.html ?? '') : undefined,
       meta: task.projectName,
       time: relativeTime(task.updatedAt),
       labels: task.tags.slice(0, 3),

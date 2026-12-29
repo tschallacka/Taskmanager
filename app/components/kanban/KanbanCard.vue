@@ -2,7 +2,7 @@
 import { formatDateMention } from '~/composables/useDateMention'
 import { relativeTime } from '~/composables/useRelativeTime'
 import { deletionSourceLabel } from '#shared/utils/board'
-import { descriptionDetails } from '~/utils/cardDetails'
+import { taskCardOf, type TaskCard } from '#shared/utils/taskCard'
 import { selectChipsOf } from '~/composables/useCustomFields'
 import { chipStyle } from '#shared/utils/colors'
 import { dayOfMs, dueDayToMs, isOverdueDay } from '~/utils/dueDate'
@@ -15,7 +15,9 @@ const props = defineProps<{
     id: string
     projectId?: string
     title: string
-    description: string
+    // What the board sends in the description's place; a shared board's page has the description itself.
+    card?: TaskCard
+    description?: string
     tags: string[]
     visibility?: 'internal' | 'customer'
     assigneeId?: string | null
@@ -84,19 +86,19 @@ const trashedLabel = computed(() => {
 
 // Cards stay quiet: one line of plain text from the description, never rendered
 // HTML. The formatted version lives in the task panel.
-const details = computed(() => descriptionDetails(props.task.description ?? ''))
+const details = computed(() => props.task.card ?? taskCardOf(props.task.description))
 
-const snippet = computed(() => details.value.snippet)
+const snippet = computed(() => details.value.snippet ?? '')
 
 // Both of these are read out of the description rather than stored: a checklist
 // is the editor's task list, a due date is an `@date` mention. Nothing to fill
 // in, and nothing that can fall out of step with what the task actually says.
-const checklist = computed(() => details.value.checklist)
+const checklist = computed(() => details.value.checklist ?? null)
 const checklistDone = computed(() => !!checklist.value && checklist.value.done === checklist.value.total)
 
 // A due date set on the task wins; without one, the first `@date` in the
 // description still stands in for it.
-const due = computed(() => props.task.dueOn ? dueDayToMs(props.task.dueOn) : details.value.due)
+const due = computed(() => props.task.dueOn ? dueDayToMs(props.task.dueOn) : details.value.due ?? null)
 const dueLabel = computed(() => due.value === null ? '' : formatDateMention(new Date(due.value).toISOString()))
 const completed = computed(() => props.task.completedAt != null)
 const overdue = computed(() => {
@@ -170,7 +172,7 @@ const menuItems = computed(() => {
 // A select field's choice, such as a priority, rides the card as a coloured chip.
 const fieldChips = computed(() => selectChipsOf(props.task.projectId, props.task.id))
 
-const cover = computed(() => /<img[^>]+src="(\/api\/attachments\/tasks\/[^"]+)"/.exec(props.task.description ?? '')?.[1] ?? null)
+const cover = computed(() => details.value.images?.[0] ?? null)
 
 // The badge counts every subtask under the task, at any nesting depth, not
 // just its direct children.
