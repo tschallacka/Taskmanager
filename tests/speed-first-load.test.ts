@@ -105,11 +105,6 @@ test('the board page loads the other views and the task panel apart from the boa
   assert.match(read('app/components/kanban/TaskDrawer.vue'), /import\('~\/components\/RichEditor\.vue'\)/)
 })
 
-test('a link to a board in another workspace switches to it, once', () => {
-  const page = read('app/pages/projects/[id].vue')
-  assert.match(page, /=== 404 && switchedFor !== id\) \{\s*switchedFor = id\s*if \(await switchToBoard\(id\)/)
-})
-
 test('the service worker fetches only the page ahead, and keeps the built files it has used', () => {
   const config = read('nuxt.config.ts')
   assert.match(config, /globPatterns: \['\*\.\{html,svg,ico\}', '_nuxt\/entry\*\.css'\]/)

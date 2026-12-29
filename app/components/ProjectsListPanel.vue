@@ -7,6 +7,7 @@ import { taskCountLabel } from '#shared/utils/board'
 import { crewChildLabel, crewTreeRows, rowGutter } from '~/utils/crewTreeRows'
 import { mayCreateProjects, panelListsProject } from '~/utils/sidebarAccess'
 import { teamToOpenFor } from '~/utils/teamEntry'
+import { isLabelRow, workspaceGroups } from '~/utils/workspaceGroups'
 import { healthTint, kindIcon, projectKind } from '~/utils/projectKind'
 
 const { ready, projects, taskCounts, deleteProject, renameProject, ensureTaskCounts } = useProjects()
@@ -20,13 +21,11 @@ const { activeTeamId, teams, isPending: teamsPending } = useTeams()
 // while the teams load.
 const { data: sharedData } = useFetch<{ groups: { projects: { id: string }[] }[], contact: boolean }>('/api/shared-with-me', { key: 'shared-with-me', server: false, lazy: true, dedupe: 'defer' })
 const sharedIds = computed(() => new Set((sharedData.value?.groups ?? []).flatMap(group => group.projects.map(project => project.id))))
-const listedProjects = computed(() => projects.value.filter(project => panelListsProject({ teamCount: teams.value.length, sharedIds: sharedIds.value, teamsPending: teamsPending.value }, project.id)))
+const listedProjects = computed(() => projects.value.filter(project => panelListsProject({ teamCount: teams.value.length, sharedIds: sharedIds.value, teamsPending: teamsPending.value }, project.id, project.audience)))
 const mayCreate = computed(() => mayCreateProjects({ teamCount: teams.value.length, contact: sharedData.value?.contact ?? false, teamsPending: teamsPending.value }))
-// A person who signs in again in a new browser starts in the personal workspace; the projects page then opens their team (and reloads).
-// Until that happens the list is empty for them, so the empty line waits. asksNew is false here on purpose: the sidebar's own "new project"
+// A person with nothing in the list and a team: the projects page opens their team, so the empty line waits. asksNew is false here on purpose: the sidebar's own "new project"
 // link (?new=1) is not a reason to keep the team unopened, so only the projects page reads it.
 const openingTeam = computed(() => teamToOpenFor({ asksNew: false, hasProjects: projects.value.length > 0, activeTeamId: activeTeamId.value, teamIds: teams.value.map(team => team.id) }) !== null)
-const { switchWorkspace } = useWorkspace()
 const toast = useToast()
 
 const activeId = computed(() => (route.params.id as string | undefined) ?? null)
@@ -79,20 +78,37 @@ function boardLabel(project: Project, depth: 0 | 1 = 0) {
 }
 
 // A real board a crew's member sees beside the crew's shadow is a label: it opens nothing and shows no tasks here.
-function isLabelRow(project: Project) {
-  return project.role === 'real' && project.readOnly === true
+function openRow(project: Project) {
+  if (!isLabelRow(project)) openProject(project.id)
 }
 
-// A real board the list shows as an ordinary row (the person belongs to its workspace) opens after a workspace switch
-// when it sits in another workspace; a label row opens nothing.
-async function openRow(project: Project) {
-  if (isLabelRow(project)) return
-  if (project.role === 'real' && project.teamId && project.teamId !== activeTeamId.value) {
-    await switchWorkspace(project.teamId)
-    await navigateTo(`/projects/${project.id}`)
-    return
+// ─── Workspaces ────────────────────────────────────────────
+// Every board this person may open is in the list, under the workspace it is in. The headings show once there is more
+// than one workspace, and each folds; the folded ones are remembered in this browser.
+const FOLDED_KEY = 'taskmanager.workspaces.folded'
+const folded = ref<string[]>([])
+const groups = computed(() => workspaceGroups(treeRows.value, { projects: listedProjects.value, teams: teams.value, activeTeamId: activeTeamId.value }))
+const showHeadings = computed(() => groups.value.length > 1)
+
+onMounted(() => {
+  try {
+    folded.value = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]') as string[]
+  } catch {
+    folded.value = []
   }
-  openProject(project.id)
+})
+
+function isFolded(key: string) {
+  return showHeadings.value && folded.value.includes(key)
+}
+
+function toggleGroup(key: string) {
+  folded.value = folded.value.includes(key) ? folded.value.filter(other => other !== key) : [...folded.value, key]
+  try {
+    localStorage.setItem(FOLDED_KEY, JSON.stringify(folded.value))
+  } catch {
+    // As with the tree: it works for this visit.
+  }
 }
 
 // The line under a board's name, in two parts. `start` (the customer, the time) may truncate. `end` (the read-only
@@ -121,8 +137,7 @@ function openActiveTree() {
 watch([activeId, ready], openActiveTree)
 
 // ─── Pins ──────────────────────────────────────────────────
-// Pins come from every workspace. A board in the open workspace shows its live name from
-// the project list; one elsewhere shows the name it had when the list was last loaded.
+// Pins come from every workspace. A pinned board shows its live name from the project list.
 
 onMounted(() => {
   if (!pinsLoaded.value) loadPins().catch(() => {})
@@ -138,12 +153,6 @@ function pinName(pin: PinnedBoard) {
 
 function pinPlace(pin: PinnedBoard) {
   return [pin.teamName ?? 'Personal Workspace', pin.customerName].filter(Boolean).join(' · ')
-}
-
-// A board in another workspace switches to it first, as the team switcher does, then opens it.
-async function openPin(pin: PinnedBoard) {
-  await switchWorkspace(pin.teamId)
-  await navigateTo(`/projects/${pin.projectId}`)
 }
 
 async function togglePin(projectId: string) {
@@ -234,8 +243,8 @@ async function confirmDelete() {
 // without a hover, it stays visible on every row, so no control is tapped unseen.
 const menuTriggerClass = 'mt-0.5 shrink-0 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
 
-// A pinned row has the same menu as a board row. A board outside the loaded list (another
-// workspace) has no project to build the menu from, so its menu carries only the pin.
+// A pinned row has the same menu as a board row. While the list loads there is no project to build the menu from, so
+// it carries only the pin.
 function pinMenuItems(pin: PinnedBoard) {
   const project = projects.value.find(p => p.id === pin.projectId)
   if (project) return menuItems(project)
@@ -351,7 +360,7 @@ function menuItems(project: Project) {
         class="group flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
         :class="activeId === pin.projectId ? 'bg-elevated' : 'hover:bg-elevated/60'"
         data-pinned-board
-        @click="openPin(pin)"
+        @click="openProject(pin.projectId)"
       >
         <UIcon
           name="i-lucide-pin"
@@ -412,101 +421,121 @@ function menuItems(project: Project) {
     </p>
 
     <template
-      v-for="{ key, project, depth, shadowCount, open } in treeRows"
-      :key="key"
+      v-for="group in groups"
+      :key="group.key"
     >
-      <input
-        v-if="renamingId === project.id"
-        v-model="renameValue"
-        data-project-rename
-        class="w-full rounded-lg bg-default px-2.5 py-1.5 text-sm font-medium text-default outline-none ring-1 ring-primary"
-        @keydown.enter.prevent="commitRename(project)"
-        @keydown.escape="renamingId = null"
-        @blur="commitRename(project)"
+      <button
+        v-if="showHeadings"
+        type="button"
+        class="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-muted transition-colors hover:bg-elevated/60 hover:text-default max-md:min-h-11"
+        :aria-expanded="!isFolded(group.key)"
+        :data-workspace-group="group.key"
+        @click="toggleGroup(group.key)"
       >
-      <div
-        v-else
-        class="group flex items-start gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
-        :class="[
-          isLabelRow(project) ? '' : 'cursor-pointer',
-          activeId === project.id ? 'bg-elevated' : isLabelRow(project) ? '' : 'hover:bg-elevated/60',
-          depth ? 'ml-6 min-h-11 border-l border-default py-1 pl-3' : ''
-        ]"
-        :data-board-row="project.role ?? 'board'"
-        :data-depth="depth"
-        :data-label-row="isLabelRow(project) ? '' : undefined"
-        @click="openRow(project)"
-      >
-        <!-- Every top-level row reserves the arrow's width, so the names line up whether or not the board has crews. -->
-        <UButton
-          v-if="rowGutter({ depth, shadowCount }) === 'toggle'"
-          :icon="open ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-          size="sm"
-          color="neutral"
-          variant="ghost"
-          class="-my-2 -ml-2 min-h-11 min-w-11 shrink-0 justify-center"
-          :aria-expanded="open"
-          :aria-label="`${open ? 'Hide' : 'Show'} the crew boards of ${project.name}`"
-          data-tree-toggle
-          @click.stop="toggleTree(project.id)"
-        />
-        <span
-          v-else-if="rowGutter({ depth, shadowCount }) === 'spacer'"
-          class="-my-2 -ml-2 min-h-11 min-w-11 shrink-0"
-          aria-hidden="true"
-          data-tree-spacer
-        />
         <UIcon
-          :name="kindIcon(project)"
-          class="mt-0.5 shrink-0"
-          :class="[depth ? 'size-3.5' : 'size-4', kindTint(project)]"
-          :data-kind="projectKind(project)"
-          :data-health="project.status ?? 'unset'"
+          :name="isFolded(group.key) ? 'i-lucide-chevron-right' : 'i-lucide-chevron-down'"
+          class="size-3.5 shrink-0"
         />
-        <div class="min-w-0 flex-1">
-          <!-- A nested crew reads as the child: a lighter weight and a muted colour, so the project above it is the main item. -->
-          <p
-            class="truncate leading-snug"
-            :class="depth ? 'text-xs font-normal text-muted' : 'text-sm font-medium text-default'"
-          >
-            {{ boardLabel(project, depth) }}
-          </p>
-          <p
-            class="flex min-w-0 text-xs text-muted"
-            :title="countTitle(project)"
-          >
-            <span class="min-w-0 truncate">{{ rowNote(project).start }}</span>
-            <span
-              v-if="rowNote(project).end"
-              class="shrink-0 whitespace-nowrap"
-            >&nbsp;· {{ rowNote(project).end }}</span>
-          </p>
-        </div>
-        <!-- The open count, in the board's health tint: the design's number at the row's right edge. -->
-        <span
-          v-if="!isLabelRow(project) && countsFor(project).open"
-          class="mt-0.5 shrink-0 text-xs font-semibold tabular-nums"
-          :class="kindTint(project)"
-          :title="countTitle(project)"
-          data-open-count
-        >{{ countsFor(project).open }}</span>
-        <!-- The menu keeps its slot even when invisible, so rows never jump on hover. -->
-        <UDropdownMenu
-          v-if="!isLabelRow(project)"
-          :items="menuItems(project)"
-          :content="{ align: 'start', collisionPadding: 12 }"
+        <span class="min-w-0 truncate">{{ group.label }}</span>
+        <span class="ml-auto shrink-0 tabular-nums text-dimmed">{{ group.rows.filter(row => row.depth === 0).length }}</span>
+      </button>
+      <template
+        v-for="{ key, project, depth, shadowCount, open } in isFolded(group.key) ? [] : group.rows"
+        :key="key"
+      >
+        <input
+          v-if="renamingId === project.id"
+          v-model="renameValue"
+          data-project-rename
+          class="w-full rounded-lg bg-default px-2.5 py-1.5 text-sm font-medium text-default outline-none ring-1 ring-primary"
+          @keydown.enter.prevent="commitRename(project)"
+          @keydown.escape="renamingId = null"
+          @blur="commitRename(project)"
         >
+        <div
+          v-else
+          class="group flex items-start gap-2 rounded-lg px-2.5 py-1.5 transition-colors"
+          :class="[
+            isLabelRow(project) ? '' : 'cursor-pointer',
+            activeId === project.id ? 'bg-elevated' : isLabelRow(project) ? '' : 'hover:bg-elevated/60',
+            depth ? 'ml-6 min-h-11 border-l border-default py-1 pl-3' : ''
+          ]"
+          :data-board-row="project.role ?? 'board'"
+          :data-depth="depth"
+          :data-label-row="isLabelRow(project) ? '' : undefined"
+          @click="openRow(project)"
+        >
+          <!-- Every top-level row reserves the arrow's width, so the names line up whether or not the board has crews. -->
           <UButton
-            icon="i-lucide-ellipsis"
-            size="xs"
+            v-if="rowGutter({ depth, shadowCount }) === 'toggle'"
+            :icon="open ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+            size="sm"
             color="neutral"
             variant="ghost"
-            :class="[menuTriggerClass, 'max-md:min-h-11 max-md:min-w-11']"
-            aria-label="Project options"
-            @click.stop
+            class="-my-2 -ml-2 min-h-11 min-w-11 shrink-0 justify-center"
+            :aria-expanded="open"
+            :aria-label="`${open ? 'Hide' : 'Show'} the crew boards of ${project.name}`"
+            data-tree-toggle
+            @click.stop="toggleTree(project.id)"
           />
-        </UDropdownMenu>
-      </div>
+          <span
+            v-else-if="rowGutter({ depth, shadowCount }) === 'spacer'"
+            class="-my-2 -ml-2 min-h-11 min-w-11 shrink-0"
+            aria-hidden="true"
+            data-tree-spacer
+          />
+          <UIcon
+            :name="kindIcon(project)"
+            class="mt-0.5 shrink-0"
+            :class="[depth ? 'size-3.5' : 'size-4', kindTint(project)]"
+            :data-kind="projectKind(project)"
+            :data-health="project.status ?? 'unset'"
+          />
+          <div class="min-w-0 flex-1">
+            <!-- A nested crew reads as the child: a lighter weight and a muted colour, so the project above it is the main item. -->
+            <p
+              class="truncate leading-snug"
+              :class="depth ? 'text-xs font-normal text-muted' : 'text-sm font-medium text-default'"
+            >
+              {{ boardLabel(project, depth) }}
+            </p>
+            <p
+              class="flex min-w-0 text-xs text-muted"
+              :title="countTitle(project)"
+            >
+              <span class="min-w-0 truncate">{{ rowNote(project).start }}</span>
+              <span
+                v-if="rowNote(project).end"
+                class="shrink-0 whitespace-nowrap"
+              >&nbsp;· {{ rowNote(project).end }}</span>
+            </p>
+          </div>
+          <!-- The open count, in the board's health tint: the design's number at the row's right edge. -->
+          <span
+            v-if="!isLabelRow(project) && countsFor(project).open"
+            class="mt-0.5 shrink-0 text-xs font-semibold tabular-nums"
+            :class="kindTint(project)"
+            :title="countTitle(project)"
+            data-open-count
+          >{{ countsFor(project).open }}</span>
+          <!-- The menu keeps its slot even when invisible, so rows never jump on hover. -->
+          <UDropdownMenu
+            v-if="!isLabelRow(project)"
+            :items="menuItems(project)"
+            :content="{ align: 'start', collisionPadding: 12 }"
+          >
+            <UButton
+              icon="i-lucide-ellipsis"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              :class="[menuTriggerClass, 'max-md:min-h-11 max-md:min-w-11']"
+              aria-label="Project options"
+              @click.stop
+            />
+          </UDropdownMenu>
+        </div>
+      </template>
     </template>
 
     <ManagementTokenDialog

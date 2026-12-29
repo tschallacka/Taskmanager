@@ -14,6 +14,7 @@ import { db } from '../db'
 import { crewBoards, projects } from '../db/schema'
 import { getUserActiveTeamId } from './auth-helpers'
 import { hiddenCrewShadows } from './boardTree'
+import { sharedCustomerIdsOf } from './customerProjects'
 
 /**
  * What changed, at the coarsest useful grain — the client refetches the affected
@@ -145,20 +146,16 @@ function fanout(topics: Set<string>, payloadFor: (subscription: Subscription) =>
 
 /**
  * Everyone who reads a board, wherever the change came from: its own workspace,
- * and the contacts of its customer. A contact's comment has to reach the team,
+ * and the contacts of its customers. A contact's comment has to reach the team,
  * and the team's work has to reach the contact, though neither is the other's
  * workspace. A board that is gone has no audience left to tell.
  */
 async function projectTopics(projectId: string): Promise<string[]> {
-  const [project] = await db
-    .select({ userId: projects.userId, teamId: projects.teamId, customerId: projects.customerId })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-  if (!project) return []
-  // The board's own workspace first: publish reads it from here.
-  const topics = [workspaceTopic(project.userId, project.teamId), guestTopic(projectId)]
-  if (project.customerId) topics.push(customerTopic(project.customerId))
-  return topics
+  const own = await boardTopic(projectId)
+  if (!own) return []
+  // The board's own workspace first: publish reads it from here. Then its guests, and the contacts of every customer it
+  // is shared with.
+  return [own, guestTopic(projectId), ...(await sharedCustomerIdsOf(projectId)).map(customerTopic)]
 }
 
 /** Whether the board is a crew's shadow board: only those can be hidden from a person. */
@@ -227,16 +224,26 @@ export async function publish(topic: string, event: RealtimeEvent, originClientI
 }
 
 /**
- * Announces a change made through an authenticated HTTP request. The workspace
- * comes from the session, and the browser's own tab id — sent as `x-client-id`
- * by the mutating composables — is excluded so a tab does not refetch what it
- * just wrote.
+ * Announces a change made through an authenticated HTTP request. A change to a
+ * board goes to the workspace the board is in, whichever one the person has open;
+ * `board` names it when the row is gone by now (a delete). Anything else goes to
+ * the open workspace. The browser's own tab id — sent as `x-client-id` by the
+ * mutating composables — is excluded so a tab does not refetch what it just wrote.
  */
-export async function publishFromEvent(event: H3Event, realtimeEvent: RealtimeEvent) {
+export async function publishFromEvent(event: H3Event, realtimeEvent: RealtimeEvent, board?: { userId: string, teamId: string | null }) {
   const session = event.context.session
   if (!session) return
-  const topic = workspaceTopic(session.user.id, await getUserActiveTeamId(event))
+  const projectId = 'projectId' in realtimeEvent ? realtimeEvent.projectId : undefined
+  const topic = board
+    ? workspaceTopic(board.userId, board.teamId)
+    : (projectId && await boardTopic(projectId).catch(() => null)) || workspaceTopic(session.user.id, await getUserActiveTeamId(event))
   await publish(topic, realtimeEvent, getRequestHeader(event, 'x-client-id') ?? null)
+}
+
+/** The topic of the workspace a board is in, or null when the board is gone. */
+async function boardTopic(projectId: string): Promise<string | null> {
+  const [project] = await db.select({ userId: projects.userId, teamId: projects.teamId }).from(projects).where(eq(projects.id, projectId))
+  return project ? workspaceTopic(project.userId, project.teamId) : null
 }
 
 /**

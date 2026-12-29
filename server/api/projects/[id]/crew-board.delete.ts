@@ -7,9 +7,9 @@ import { closeTopic, publicProjectTopic, publishFromEvent } from '../../../utils
 // the person may not see is not found either (the instance admin excepted). DELETE /api/projects/:id does the same.
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')!
-  await crewShadowToDelete(event.context.session.user.id, id)
+  const board = await crewShadowToDelete(event.context.session.user.id, id)
   await deleteCrewBoard(id)
-  await publishFromEvent(event, { type: 'projects', projectId: id })
+  await publishFromEvent(event, { type: 'projects', projectId: id }, board)
   closeTopic(publicProjectTopic(id))
   return { ok: true }
 })

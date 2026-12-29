@@ -51,8 +51,9 @@ export interface Project {
   archivedAt?: number | null
   // The dashboard widgets this project shows, in order; null is the default set.
   dashboardWidgets?: string[] | null
-  // The workspace the board lives in: a real board the list shows beside a crew's shadow opens after a switch to it.
+  // The workspace the board lives in (null is the personal one), and its name, for the team's own people.
   teamId?: string | null
+  teamName?: string | null
   customerId?: string | null
   customerName?: string | null
   audience?: Audience
@@ -64,7 +65,7 @@ export interface Project {
   // answers with these; a board opened on its own has none, and the board header reads them from the list.
   role?: 'board' | 'real' | 'shadow' | 'crew_home'
   // On a shadow board: the real board it works for. `openable`: this person belongs to that board's workspace, so the
-  // breadcrumb links to it (after a workspace switch).
+  // breadcrumb links to it.
   realBoard?: { id: string, name: string, teamId: string | null, openable: boolean } | null
   // On a real board: its crews' shadow boards that the list shows, each with its crew.
   shadows?: { id: string, name: string, crewId: string, crewName: string, crewSlug: string }[]
@@ -989,10 +990,11 @@ export function useProjects() {
     else if (hadCounts) await ensureTaskCounts()
   }
 
-  async function createProject(name: string, customerId: string | null = null) {
+  // `teamId` says which workspace it goes in (null is the personal one); left out, it is the open one.
+  async function createProject(name: string, customerId: string | null = null, teamId?: string | null) {
     const project = await $fetch<Project>('/api/projects', {
       method: 'POST', headers: realtimeHeaders(),
-      body: { name, customerId }
+      body: { name, customerId, ...(teamId !== undefined && { teamId }) }
     })
     upsertProject(project)
     return project

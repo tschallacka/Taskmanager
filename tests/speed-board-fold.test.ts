@@ -23,7 +23,7 @@ test('opening a board does not call /members or /watch on its own', () => {
   assert.doesNotMatch(page, /loadBoardPeople\(id\)/, 'the top bar people come with the board answer')
   assert.doesNotMatch(page, /boardWatch\.load\(\)/, 'the notify flag comes with the board answer')
   // The board answer reaches the page through useProjects (boardMembers, boardWatching), set by the same board fetch.
-  assert.match(page, /const \{ refresh: refreshProjects, boardMembers, boardWatching \} = useProjects\(\)/)
+  assert.match(page, /const \{ boardMembers, boardWatching \} = useProjects\(\)/)
   assert.match(page, /const boardPeople = computed\(\(\) => isCustomerView\.value \? \[\] : boardMembers\.value\)/)
   assert.match(page, /watch\(boardWatching, \(value\) => \{\n\s+boardWatch\.watching\.value = value/)
   const composable = read('app/composables/useProjects.ts')

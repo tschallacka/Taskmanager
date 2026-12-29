@@ -173,11 +173,9 @@ function dayLabel(day: string) {
 
 // ─── The open item ─────────────────────────────────────────
 // An item opens over the inbox, the way it opens on its board: a task in the task panel, a
-// message in its conversation with the reply box ready. A board in another workspace switches
-// there first, as a pinned board does.
+// message in its conversation with the reply box ready.
 
 const { board, loadBoard } = useProjects()
-const { switchToBoard } = useWorkspace()
 const toast = useToast()
 
 const openTaskId = ref<string | null>(null)
@@ -201,10 +199,6 @@ async function open(item: NotificationItem) {
   if (opening.value) return
   opening.value = item.id
   try {
-    if (!(await switchToBoard(item.projectId))) {
-      toast.add({ title: 'This board is not available to you any more', color: 'warning' })
-      return
-    }
     if (item.taskId) {
       await loadBoard(item.projectId)
       if (!board.value?.tasks.some(t => t.id === item.taskId)) {
@@ -217,12 +211,15 @@ async function open(item: NotificationItem) {
         await router.replace({ query: { ...route.query, task: item.taskId, comment: item.commentId } })
       }
     } else if (item.type === 'message' || item.type === 'reply') {
+      // The panel shows a conversation only; whether the board still opens for this person is asked first.
+      await $fetch<unknown>(`/api/projects/${item.projectId}`)
       openThread.value = { projectId: item.projectId, projectName: item.projectName, threadId: item.messageId ?? null }
     } else {
       await navigateTo(notificationLink(item))
     }
-  } catch {
-    toast.add({ title: 'Could not open it', color: 'error' })
+  } catch (error) {
+    if ((error as { statusCode?: number } | null)?.statusCode === 404) toast.add({ title: 'This board is not available to you any more', color: 'warning' })
+    else toast.add({ title: 'Could not open it', color: 'error' })
   } finally {
     opening.value = null
   }

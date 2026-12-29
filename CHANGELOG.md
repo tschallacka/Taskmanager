@@ -2,6 +2,15 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.65.0 - 2026-12-29
+
+- **No workspace switch is needed to open a board.** A workspace is a permission: a board opens when you are in its team, when it is your own, or when it is shared with you, whichever workspace is open. A link, a pin, an inbox item and a crew's board open at once. Before, a first visit to a board of another workspace was refused, switched and asked for everything again (`server/utils/projects.ts`, `server/utils/workspaces.ts`, `app/pages/projects/[id].vue`, `tests/no-workspace-switch.test.ts`).
+- **The sidebar lists every board you can open, under its workspace.** The headings fold. All projects, Home, My tasks and the search read all of them too (`app/utils/workspaceGroups.ts`, `app/components/ProjectsListPanel.vue`).
+- **The workspace button now decides only what belongs to one workspace:** goals, portfolios, customers, the Team page, and where a new project goes. The new-project form lets you pick another one. A new sign-in starts in your team when you have no boards of your own (`app/components/TeamSwitcher.vue`, `app/pages/projects/index.vue`).
+- **A board's customers are those of its own team,** in the header and in Share, also with another workspace open (`app/composables/useCustomers.ts`, `server/utils/customers.ts`).
+- **Live updates come from every workspace,** and go to the team the board is in. The contacts of a second customer of a project now hear of changes too (`server/routes/_ws.ts`, `server/utils/realtime.ts`).
+- **Someone in both the crew's team and the real board's team can always change the crew's board.** It was read-only from the real board's team. For anyone who is not in the crew's team it still is. What an API key reaches has not changed.
+
 ## 0.64.0 - 2026-12-29
 
 - **A board you have opened before is there at once.** The page shows how the board looked on the last visit, before the app's code has run, and the app takes its place with the board of that visit, then with the server's. A card clicked in the meantime opens. Without a connection the board stays readable. A link to a task starts the same way (`app/spa-loading-template.html`, `app/utils/pagePicture.ts`, `app/utils/kept.ts`, `app/utils/earlyFetch.ts`, `app/composables/useProjects.ts`).

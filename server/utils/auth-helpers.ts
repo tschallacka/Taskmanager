@@ -72,13 +72,9 @@ export async function customerIdsOf(userId: string): Promise<string[]> {
 }
 
 /**
- * Projects a browser session can reach: `projectAccessFilter`, plus — in the
- * personal workspace — the projects of every customer the user is a contact of.
- *
- * API keys use it too (see mcpAccess.ts) and filter what they read by the same
- * audience rule, so an agent sees what its person sees. The in-app assistant
- * keeps using `projectAccessFilter`: its output is not filtered by visibility,
- * so a customer project is not reachable through it.
+ * The projects of one workspace, as an API key is granted it: `projectAccessFilter`, plus — for the personal
+ * workspace — the projects of every customer the user is a contact of and the boards they are a guest on.
+ * A browser session is not held to one workspace: it reaches `openBoardScope` (workspaces.ts).
  */
 export function sessionProjectFilter(
   userId: string,
@@ -98,19 +94,10 @@ export function sessionProjectFilter(
 
 /**
  * How the caller relates to a project they can reach. Staff see everything;
- * a customer contact sees only what is marked visible to customers.
+ * a customer contact sees only what is marked visible to customers. Which one
+ * it is follows from team membership (audienceByMembership).
  */
 export type Audience = 'staff' | 'customer'
-
-export function audienceFor(
-  userId: string,
-  activeTeamId: string | null,
-  project: { userId: string, teamId: string | null }
-): Audience {
-  if (activeTeamId && project.teamId === activeTeamId) return 'staff'
-  if (!project.teamId && project.userId === userId) return 'staff'
-  return 'customer'
-}
 
 /** Narrows a task query to what the audience may read; staff read everything. */
 export function taskVisibilityFilter(audience: Audience) {

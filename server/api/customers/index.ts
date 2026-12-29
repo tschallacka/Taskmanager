@@ -6,12 +6,13 @@ import { requireOrgStaff } from '../../utils/customers'
 import { projectCountsByCustomer } from '../../utils/customerProjects'
 import { publishFromEvent } from '../../utils/realtime'
 
-// The active organisation's customers. Any staff member can read them, since
-// filing a project under a customer is everyday work; adding one is for owners
-// and admins.
+// An organisation's customers: the one in `?team=`, which a board asks for by its own team, else the one that is
+// open. Any staff member can read them, since filing a project under a customer is everyday work; adding one is
+// for owners and admins.
 export default defineEventHandler(async (event) => {
   if (event.method === 'GET') {
-    const { organizationId, canManage } = await requireOrgStaff(event)
+    const { team } = getQuery(event)
+    const { organizationId, canManage } = await requireOrgStaff(event, { organizationId: typeof team === 'string' && team ? team : undefined })
     const rows = await db
       .select()
       .from(customers)

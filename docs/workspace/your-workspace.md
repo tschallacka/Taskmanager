@@ -1,6 +1,6 @@
 ---
 title: Your workspace, Home and Profile
-summary: What the sidebar holds, which workspace you are in, and what the Home and Profile pages show
+summary: What the sidebar holds, what the open workspace decides, and what the Home and Profile pages show
 topics: sidebar, home, profile, workspace, personal workspace, team switcher, navigation
 order: 10
 ---
@@ -8,11 +8,11 @@ order: 10
 Everything you do in Taskmanager starts from the **sidebar** on the left. On a phone it opens with the panel button
 at the top of a page. This page explains what is in it, and what the **Home** and **Profile** pages show.
 
-## Which workspace you are in
+## The open workspace
 
-You always work in one workspace at a time: your **Personal Workspace**, or a team you belong to. The team switcher
-near the bottom of the sidebar changes it. The workspace decides which projects, tasks, goals and portfolios you see,
-so if something you expect is missing, check the switcher first.
+You see the projects and tasks of all your workspaces together: your **Personal Workspace** and every team you belong
+to. One of them is the open one. It decides whose goals, portfolios and customers you see, and where a new project
+goes. The team switcher near the bottom of the sidebar changes it.
 
 ## The sidebar, top to bottom
 
@@ -22,7 +22,8 @@ so if something you expect is missing, check the switcher first.
   **Goals**, **Portfolios**, **Timesheet** and **Profile**.
 - A running timer, if you have one.
 - **Pinned**: boards you chose to keep close. See [All projects and pin boards](/help/workspace/browse-projects-and-pins).
-- **Projects**: every project of the workspace you are in, newest change first. Each row shows the customer (if the
+- **Projects**: every project you can open, under the workspace it is in, newest change first. Click a workspace's name
+  to fold it. Each row shows the customer (if the
   project has one), when it last changed, and how many tasks it holds.
 - The team switcher, and under it your account menu: **Settings**, **Help**, **Dark mode** or **Light mode**, and
   **Sign out**. See [Settings](/help/workspace/settings).

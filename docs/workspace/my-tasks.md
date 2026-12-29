@@ -5,7 +5,7 @@ topics: my tasks, assigned, due date, overdue, upcoming, completed, list, board,
 order: 30
 ---
 
-**My tasks** gathers the tasks assigned to you from every project of the workspace you are in, so you do not have to
+**My tasks** gathers the tasks assigned to you from every project you can open, so you do not have to
 visit each board. It shows top-level tasks only: a subtask lives in the panel of the task it belongs to.
 
 Open it from **My tasks** in the sidebar. At the top right, **list** and **board** switch between the two views. The
@@ -62,6 +62,5 @@ Those dates are a starting point. Open the task and set the exact day if 7 days 
 ## What counts as yours
 
 A task shows up here when it is assigned to you. Tasks you only created, or only commented on, do not. The page reads
-the workspace you are in, so a team's tasks appear while you are in that team, and your Personal Workspace's tasks
-appear while you are there. Use the team switcher to look at another workspace. If you log in as a customer's contact,
+every board you can open, so the tasks of all your teams and of your Personal Workspace are together. If you log in as a customer's contact,
 you see only the tasks that were shared with customers.

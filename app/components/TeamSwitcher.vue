@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
+import { isInWorkspace, landingBoard } from '~/utils/workspaceGroups'
 import { workspaceLabel } from '~/utils/workspaceLabel'
 
-const { teams, activeTeam, setActiveTeam, isPending } = useTeams()
+const { teams, activeTeam, isPending } = useTeams()
 const { isInstanceAdmin, canCreateOrganizations } = useAuth()
-const { refresh: refreshProjects } = useProjects()
-const { refresh: refreshCustomers } = useCustomers()
+const { projects } = useProjects()
+const { switchWorkspace } = useWorkspace()
 
 const showCreateModal = ref(false)
 const showJoinModal = ref(false)
@@ -14,15 +15,14 @@ const showAdminModal = ref(false)
 
 const route = useRoute()
 
+// The boards of every workspace are in the list already, so nothing is loaded again. Someone looking at a board of another
+// workspace goes to this one's most recent board; goals, portfolios and the team page show the new workspace in place.
 async function handleSelectTeam(id: string | null) {
-  await setActiveTeam(id)
-  await refreshProjects()
-  // Customers exist only in a team: a personal workspace answers 403 here, and that must
-  // not stop the move away from the old board below.
-  await refreshCustomers().catch(() => {})
-  // The board that was open belongs to the workspace we just left; its route
-  // would keep pointing at an id the new workspace does not have.
-  if (route.path.startsWith('/projects/')) await navigateTo('/projects', { replace: true })
+  await switchWorkspace(id)
+  const here = projects.value.find(project => project.id === route.params.id)
+  if (!here || isInWorkspace(here, id)) return
+  const next = landingBoard(projects.value, id)
+  if (next && isInWorkspace(next, id)) await navigateTo(`/projects/${next.id}`)
 }
 
 const dropdownItems = computed<DropdownMenuItem[]>(() => {

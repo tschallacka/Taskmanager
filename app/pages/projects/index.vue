@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { entryFor, firstRedirect, mayShowFirstProjectForm, redirectPending, sharedDecided } from '~/utils/projectsEntry'
 import { selectTeamOrStay, teamRedirectAllowed, teamToOpenFor } from '~/utils/teamEntry'
+import { PERSONAL_LABEL, isInWorkspace, landingBoard } from '~/utils/workspaceGroups'
 import { pendingInviteEntry } from '~/utils/pendingInviteEntry'
 import { autoClaimDue, claimableCount, pendingInvitationEntry } from '~/utils/pendingInvitationEntry'
 
@@ -55,14 +56,15 @@ watch(() => firstRedirect(contactOnlyEntry.value, inviteEntry.value ?? pendingEn
   if (path) navigateTo(path, { replace: true })
 }, { immediate: true })
 
-// A team member who signs in again in a new browser starts in the personal workspace, which is empty: open their team.
+// A team member whose personal workspace is empty and open: their team is made the open workspace. A new session starts
+// there already (startingTeamOf); this is for one that is older, or that joined its team since.
 const teamEntry = computed(() => !teamsPending.value && ready.value && teamRedirectAllowed({
   contactTarget: contactOnlyEntry.value ?? pendingEntry.value,
   inviteTarget: inviteEntry.value
 })
   ? teamToOpenFor({
       asksNew: route.query.new === '1',
-      hasProjects: projects.value.length > 0,
+      hasProjects: projects.value.some(project => isInWorkspace(project, null)),
       activeTeamId: activeTeamId.value,
       teamIds: teams.value.map(team => team.id)
     })
@@ -71,23 +73,19 @@ const teamEntry = computed(() => !teamsPending.value && ready.value && teamRedir
 const teamSelectFailed = ref(false)
 watch(teamEntry, async (teamId) => {
   if (!teamId) return
-  // If the team cannot be selected, the person stays in the personal workspace; nothing is thrown.
-  const selected = await selectTeamOrStay(setActiveTeam, teamId)
-  if (!selected) {
-    teamSelectFailed.value = true
-    return
-  }
-  // A full load, so the projects store picks up the team's boards.
-  await navigateTo('/projects', { replace: true, external: true })
+  // If the team cannot be selected, the person stays in the personal workspace; nothing is thrown. The team's boards are
+  // in the list either way.
+  if (!(await selectTeamOrStay(setActiveTeam, teamId))) teamSelectFailed.value = true
 }, { immediate: true })
 
-// Land on the most recently updated board.
+// Land on the open workspace's most recently updated board (the list holds every workspace's).
 // ?new=1 (the sidebar's new-project button) keeps you here to name one.
 const wantsNew = computed(() => route.query.new === '1')
+const settled = computed(() => ready.value && !teamsPending.value)
 
-watch([ready, wantsNew], ([isReady]) => {
-  if (!isReady || wantsNew.value) return
-  const top = projects.value[0]
+watch([settled, wantsNew], ([isSettled]) => {
+  if (!isSettled || wantsNew.value) return
+  const top = landingBoard(projects.value, activeTeamId.value)
   if (top) navigateTo(`/projects/${top.id}`, { replace: true })
 }, { immediate: true })
 
@@ -106,6 +104,19 @@ const name = ref('')
 const creating = ref(false)
 const nameEl = ref<HTMLInputElement | null>(null)
 
+// Where the new project goes: the open workspace, unless another is picked here. The picker holds strings, so the
+// personal workspace has a word of its own.
+const PERSONAL = 'personal'
+const workspaceOptions = computed(() => [
+  ...teams.value.map(team => ({ label: team.name, value: team.id })),
+  { label: PERSONAL_LABEL, value: PERSONAL }
+])
+const pickedWorkspace = ref<string | null>(null)
+const workspace = computed({
+  get: () => pickedWorkspace.value ?? activeTeamId.value ?? PERSONAL,
+  set: (value: string | null | undefined) => { pickedWorkspace.value = value ?? null }
+})
+
 watch(showEmptyState, async (show) => {
   if (!show) return
   await nextTick()
@@ -117,7 +128,7 @@ async function handleCreate() {
   if (!value || creating.value) return
   creating.value = true
   try {
-    const project = await createProject(value)
+    const project = await createProject(value, null, workspace.value === PERSONAL ? null : workspace.value)
     name.value = ''
     navigateTo(`/projects/${project.id}`)
   } finally {
@@ -127,7 +138,7 @@ async function handleCreate() {
 
 function cancel() {
   name.value = ''
-  const top = projects.value[0]
+  const top = landingBoard(projects.value, activeTeamId.value)
   navigateTo(top ? `/projects/${top.id}` : '/projects', { replace: true })
 }
 </script>
@@ -191,6 +202,19 @@ function cancel() {
             :disabled="!name.trim()"
           />
         </form>
+
+        <label
+          v-if="teams.length"
+          class="mt-3 flex items-center gap-2 text-sm text-muted"
+        >
+          <span class="shrink-0">In</span>
+          <AppSelect
+            v-model="workspace"
+            :options="workspaceOptions"
+            class="min-w-0 flex-1"
+            data-new-project-workspace
+          />
+        </label>
 
         <button
           v-if="wantsNew && projects.length"

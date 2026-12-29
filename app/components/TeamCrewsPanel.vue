@@ -9,7 +9,6 @@ import type { TeamCrewLink, TeamCrewsList } from '~/composables/useTeamCrews'
 const props = defineProps<{ teamId: string }>()
 
 const toast = useToast()
-const { switchWorkspace } = useWorkspace()
 
 const data = ref<TeamCrewsList | null>(null)
 const loading = ref(false)
@@ -108,10 +107,9 @@ async function detach() {
   }
 }
 
-// A member of the crew's team works on its board in that team's workspace, as a pinned board does.
-// Everyone else on this team reads it from here: the server refuses anything but reads.
+// A member of the crew's team works on its board. Everyone else on this team reads it: the server refuses anything
+// but reads.
 async function openCrewBoard(link: TeamCrewLink) {
-  if (link.inCrewTeam) await switchWorkspace(link.crewTeamId)
   await navigateTo(`/projects/${link.shadowProjectId}`)
 }
 

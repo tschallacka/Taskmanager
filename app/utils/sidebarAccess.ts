@@ -26,10 +26,15 @@ export function mayCreateProjects(input: { teamCount: number, contact: boolean, 
 }
 
 /**
- * Whether the PROJECTS list shows a project: a person with no team sees their shared projects in their group only.
+ * Whether the PROJECTS list shows a project: one shared with the person (as a contact or a guest) is in its own group
+ * only. A person with no team has no other projects than their own; for a team member the audience tells them apart.
  * While the teams load, every project stays listed (as the sidebar keeps its team items while loading).
  */
-export function panelListsProject(input: { teamCount: number, sharedIds: Set<string>, teamsPending?: boolean }, projectId: string): boolean {
+export function panelListsProject(
+  input: { teamCount: number, sharedIds: Set<string>, teamsPending?: boolean },
+  projectId: string,
+  audience?: 'staff' | 'customer'
+): boolean {
   if (input.teamsPending) return true
-  return !(input.teamCount === 0 && input.sharedIds.has(projectId))
+  return !(input.sharedIds.has(projectId) && (input.teamCount === 0 || audience === 'customer'))
 }
