@@ -141,8 +141,6 @@ async function inviteCustomer() {
   }
 }
 
-watch(() => props.teamId, () => refreshCustomers().catch(() => {}), { immediate: true })
-
 // ─── Invite ────────────────────────────────────────────────
 
 const email = ref('')
@@ -355,6 +353,7 @@ watch(() => props.projectId, () => {
 watch(open, (isOpen) => {
   if (isOpen) {
     loadListing()
+    refreshCustomers().catch(() => {})
     boardWatch.load()
   }
 })

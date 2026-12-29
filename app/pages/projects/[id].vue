@@ -407,9 +407,10 @@ const toast = useToast()
 
 const canPickCustomer = computed(() => customerTeamId.value !== null)
 
-watch(customerTeamId, (teamId) => {
-  if (teamId) ensureCustomers().catch(() => {})
-}, { immediate: true })
+// The list is read when the pointer or the focus reaches the menu, not on every visit to a board.
+function readCustomers() {
+  ensureCustomers().catch(() => {})
+}
 
 async function pickCustomer(customerId: string | null, customerName: string | null) {
   const project = activeProject.value
@@ -603,6 +604,7 @@ useSeoMeta({
           v-if="canPickCustomer"
           :items="customerMenu"
           :content="{ align: 'start' }"
+          @update:open="(open: boolean) => open && readCustomers()"
         >
           <UButton
             size="xs"
@@ -610,6 +612,7 @@ useSeoMeta({
             variant="soft"
             :icon="activeProject?.customerId ? 'i-lucide-building-2' : 'i-lucide-lock'"
             class="shrink-0"
+            @pointerenter="readCustomers"
           >
             {{ activeProject?.customerName ?? 'Team only' }}
           </UButton>
