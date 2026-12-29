@@ -42,6 +42,11 @@ export function ingestBoardFields(projectId: string, fields: ProjectField[], val
   _values.value = { ..._values.value, [projectId]: values }
 }
 
+/** The other way: what a board read would answer for them. */
+export function boardFieldsOf(projectId: string): { fields: ProjectField[], fieldValues: Record<string, FieldValues> } {
+  return { fields: _fields.value[projectId] ?? [], fieldValues: _values.value[projectId] ?? {} }
+}
+
 /** The values of a few changed tasks; one the answer does not name has none any more. */
 export function mergeBoardFieldValues(projectId: string, taskIds: string[], values: Record<string, FieldValues>) {
   const changed = new Set(taskIds)

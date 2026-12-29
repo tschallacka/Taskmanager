@@ -38,6 +38,16 @@ jobs:
       - name: Build
         run: bun run build
 
+      # The owner's rule (2026-12-29): a release that makes the app heavier to open is stopped here.
+      - name: Weigh the app
+        run: node scripts/speed-budget.mjs
+
+      # The parts of the speed that need no browser and no database.
+      - name: Speed tests
+        run: node --import tsx --test --test-force-exit tests/instant-actions.test.ts tests/kept-device.test.ts tests/speed-first-load.test.ts
+        env:
+          TSX_TSCONFIG_PATH: .nuxt/tsconfig.app.json
+
   # A push to any branch other than master: package.json must be strictly above master's version.
   version-bumped:
     if: github.ref != 'refs/heads/master'

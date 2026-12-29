@@ -2,6 +2,15 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.64.0 - 2026-12-29
+
+- **A board you have opened before is there at once.** The page shows how the board looked on the last visit, before the app's code has run, and the app takes its place with the board of that visit, then with the server's. A card clicked in the meantime opens. Without a connection the board stays readable. A link to a task starts the same way (`app/spa-loading-template.html`, `app/utils/pagePicture.ts`, `app/utils/kept.ts`, `app/utils/earlyFetch.ts`, `app/composables/useProjects.ts`).
+- **What the device keeps belongs to one person and ends with their session.** Signing out, a session that ended and another person signing in erase all of it, also with a second tab open. The session's token is never written. A board you no longer have access to is erased when the server says so. The editor still opens only on the server's text (`app/utils/keptSession.ts`, `app/composables/useAuth.ts`, `tests/kept-device.test.ts`).
+- **A click on a card is answered in the next frame** with the panel's place, title and text; the panel itself follows. It no longer slides in (`app/components/kanban/TaskPanelPreview.vue`).
+- **A board no longer loads the text editor.** One date formatter shared a file with it. The comment box's editor loads apart too (`app/utils/dateMentionText.ts`).
+- **The service worker works again.** Its script stopped halfway, because the page it was told to serve was not in its list: since 0.61.0 it kept none of the app's files. It now serves the page and the files of the signed-in app from the device, and nothing else. After a release an open tab moves to the new version only while nobody is looking and nothing is being written; before, it reloaded at once (`nuxt.config.ts`, `app/plugins/service-worker.client.ts`).
+- **The release checks weigh the app.** A build that makes a page, a board or the task panel heavier than its limit is stopped (`scripts/speed-budget.mjs`, `.github/workflows/ci.yml`).
+
 ## 0.63.0 - 2026-12-29
 
 - **A board is sent without its descriptions.** It carries what a card draws (the first words, the checklist, the date, the images) and leaves empty values out; a board of 420 tasks and as many subtasks went from 1,393 KB to 279 KB before compression. A task's description is read when a pointer rests on its card or the panel opens, and kept. The editor opens only on the latest text, so nothing can be typed over one this screen has not seen (`shared/utils/taskCard.ts`, `server/utils/boardRows.ts`, `server/api/projects/[id]/board.get.ts`, `server/api/tasks/[id].ts`, `app/utils/taskTexts.ts`, `app/components/kanban/TaskDrawer.vue`).

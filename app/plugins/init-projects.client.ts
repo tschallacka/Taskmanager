@@ -1,7 +1,8 @@
 import MiniSearch from 'minisearch'
-import { initProjectsStore, trackInitialProjects } from '~/composables/useProjects'
+import { initProjectsStore, takeProjects, trackInitialProjects } from '~/composables/useProjects'
 import { loadInitialProjects } from '~/utils/projectsInitialLoad'
-import { earlyJson, rememberSignedIn } from '~/utils/earlyFetch'
+import { keptThenFresh, rememberSignedIn } from '~/utils/earlyFetch'
+import { pruneKept } from '~/utils/kept'
 import type { Project } from '~/composables/useProjects'
 import { readSession } from '~/composables/useAuth'
 
@@ -31,6 +32,9 @@ async function start() {
     if (activeProjectId.value) reloadBoardQuiet(activeProjectId.value)
   })
 
+  // What this device keeps stays small: the boards and descriptions opened last, for a month.
+  onNuxtReady(() => pruneKept([['/api/projects/', 12], ['/api/tasks/', 100]], 30 * 24 * 60 * 60 * 1000))
+
   const boardSearch = new MiniSearch<BoardSearchDoc>({
     idField: 'id',
     fields: ['name', 'title', 'descriptionText'],
@@ -46,7 +50,8 @@ async function start() {
   // retry fails too, the store stays not ready and the page keeps its loading line (not "No projects yet"). The task list is loaded
   // on first use (ensureTasks), not here.
   await loadInitialProjects(
-    () => earlyJson('/api/projects', () => $fetch<Project[]>('/api/projects')),
+    // The list of the last visit starts the app; the server's takes its place when it arrives.
+    () => keptThenFresh('/api/projects', () => $fetch<Project[]>('/api/projects'), takeProjects),
     projects => initProjectsStore(projects, boardSearch)
   )
 }

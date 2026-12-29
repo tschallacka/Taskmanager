@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { eraseKept } from '~/utils/kept'
 
 // The client half of the live-update feed. The socket carries no data, only the
 // news that something in this workspace changed; the stores then refetch the
@@ -191,6 +192,7 @@ function connect() {
     } else if (message.type === 'gone') {
       // The session is over; a worker that went on trying would only fail again.
       closeWorker()
+      void eraseKept()
     } else if (message.type === 'event' && typeof message.data === 'string') {
       try {
         handle(JSON.parse(message.data) as RealtimeMessage)

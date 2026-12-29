@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDateMention } from '~/composables/useDateMention'
+import { formatDateMention } from '~/utils/dateMentionText'
 import { relativeTime } from '~/composables/useRelativeTime'
 import { deletionSourceLabel } from '#shared/utils/board'
 import { taskCardOf, type TaskCard } from '#shared/utils/taskCard'

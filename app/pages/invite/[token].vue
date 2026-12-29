@@ -89,6 +89,7 @@ const acceptError = ref('')
 // An invitation is not a sign-in: it never switches the account. When the wrong account is signed in, sign
 // out and come back to this same link.
 async function switchAccount() {
+  await eraseKept()
   await authClient.signOut()
   window.location.reload()
 }
