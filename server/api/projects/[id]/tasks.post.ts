@@ -10,9 +10,11 @@ import { logActivity } from '../../../utils/taskActivity'
 import { notifyAssigned } from '../../../utils/notifyEvents'
 import { announceTaskCreated } from '../../../utils/agentEvents'
 import { fireRules, newRuleChain } from '../../../utils/ruleEngine'
+import { newRowIdFrom, requireInserted } from '../../../utils/clientIds'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{
+    id?: string
     columnId?: string
     parentTaskId?: string
     title?: string
@@ -63,8 +65,8 @@ export default defineEventHandler(async (event) => {
   const dueOn = body.dueOn === undefined ? null : parseDueOn(body.dueOn)
 
   const now = Date.now()
-  const [task] = await db.insert(projectTasks).values({
-    id: genId(),
+  const [inserted] = await db.insert(projectTasks).values({
+    id: newRowIdFrom(body.id, genId),
     projectId: projectRow.id,
     columnId,
     parentTaskId,
@@ -80,15 +82,16 @@ export default defineEventHandler(async (event) => {
     position,
     createdAt: now,
     updatedAt: now
-  }).returning()
+  }).onConflictDoNothing({ target: projectTasks.id }).returning()
+  const task = requireInserted(inserted)
 
   await db.update(projects).set({ updatedAt: now }).where(eq(projects.id, projectRow.id))
 
-  await logActivity(task!, event.context.session.user.id, [{ kind: 'created' }])
-  if (task) announceTaskCreated(projectRow, task, event.context.session.user.id, 'person')
-  if (task?.assigneeId) await notifyAssigned(projectRow, task, event.context.session.user.id, task.assigneeId)
+  await logActivity(task, event.context.session.user.id, [{ kind: 'created' }])
+  announceTaskCreated(projectRow, task, event.context.session.user.id, 'person')
+  if (task.assigneeId) await notifyAssigned(projectRow, task, event.context.session.user.id, task.assigneeId)
   // The rules hear about the new task once it is saved, and a subtask counts too.
-  if (task) await fireRules({ type: 'task_added', projectId: projectRow.id, taskId: task.id, actorId: event.context.session.user.id, actorIsAgent: false, detail: null }, newRuleChain()).catch(() => {})
+  await fireRules({ type: 'task_added', projectId: projectRow.id, taskId: task.id, actorId: event.context.session.user.id, actorIsAgent: false, detail: null }, newRuleChain()).catch(() => {})
 
   await publishFromEvent(event, { type: 'board', projectId: projectRow.id })
   return task

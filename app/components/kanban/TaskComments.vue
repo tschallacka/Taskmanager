@@ -218,12 +218,23 @@ async function send() {
   draft.value = ''
   replyTo.value = null
   try {
-    await addComment(props.taskId, body, visibility, parent?.id)
+    const user = session.value?.user
+    const sent = addComment(props.taskId, body, visibility, parent?.id, {
+      userId: user?.id ?? '',
+      userName: user?.name ?? null,
+      // The server's own excerpt takes this one's place with its answer.
+      replyTo: parent ? { id: parent.id, authorName: parent.userName, excerpt: '', deleted: false } : null
+    })
+    // It is in the thread already; only a refusal is waited for.
     await nextTick()
     scrollToEnd()
+    await sent
   } catch {
-    draft.value = body
-    replyTo.value = parent
+    // A next one may be half typed by now, and that is not overwritten.
+    if (!draft.value) {
+      draft.value = body
+      replyTo.value = parent
+    }
     toast.add({ title: 'Could not add the comment', icon: 'i-lucide-alert-triangle', color: 'error' })
   }
 }

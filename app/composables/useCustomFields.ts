@@ -97,11 +97,24 @@ export function useCustomFields(projectId: MaybeRefOrGetter<string | null | unde
   }
 
   async function setValues(taskId: string, patch: Record<string, string | number | null>) {
-    const res = await request<{ fieldValues?: FieldValues }>(`/api/tasks/${taskId}`, {
-      method: 'PUT', headers: realtimeHeaders(), body: { fields: patch }
-    })
     const pid = id()
-    _values.value = { ..._values.value, [pid]: { ...(_values.value[pid] ?? {}), [taskId]: res.fieldValues ?? {} } }
+    const before = _values.value[pid]?.[taskId] ?? {}
+    const show = (values: FieldValues) => {
+      _values.value = { ..._values.value, [pid]: { ...(_values.value[pid] ?? {}), [taskId]: values } }
+    }
+    // What was picked shows at once; the stored form takes its place, and a refused value goes back.
+    show(Object.fromEntries(
+      Object.entries({ ...before, ...patch }).flatMap(([fieldId, value]) => value === null || value === '' ? [] : [[fieldId, String(value)]])
+    ))
+    try {
+      const res = await request<{ fieldValues?: FieldValues }>(`/api/tasks/${taskId}`, {
+        method: 'PUT', headers: realtimeHeaders(), body: { fields: patch }
+      })
+      show(res.fieldValues ?? {})
+    } catch (error) {
+      show(before)
+      throw error
+    }
   }
 
   function setField(created: ProjectField) {

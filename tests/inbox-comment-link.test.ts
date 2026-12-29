@@ -15,7 +15,7 @@ test('a card link names the comment when there is one, and is the plain card lin
 })
 
 test('the comment route passes the new comment id to the notification, and the notification stores it', () => {
-  assert.match(read('server/api/tasks/[id]/comments.ts'), /notifyComment\(project, _task, [^)]*replyToId, comment!\.id\)/)
+  assert.match(read('server/api/tasks/[id]/comments.ts'), /notifyComment\(project, _task, [^)]*replyToId, comment\.id\)/)
   assert.match(read('server/utils/notifyEvents.ts'), /commentId: string \| null = null/)
   assert.match(read('server/utils/notifyEvents.ts'), /\.\.\.\(commentId \? \{ commentId \} : \{\}\)/)
   assert.match(read('server/utils/notifications.ts'), /commentId: input\.commentId \?\? null/)

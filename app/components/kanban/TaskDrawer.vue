@@ -33,9 +33,35 @@ const RichEditor = shallowRef<typeof import('~/components/RichEditor.vue').defau
 import('~/components/RichEditor.vue').then((module) => {
   RichEditor.value = module.default
 }).catch(() => {})
+// The panel is drawn in three steps, so a click shows the task at once: the title, the properties and the description as
+// text; then what is below them; then the editor, which takes longer to build than all the rest. Each step waits until the
+// one before is on screen. Going from one task to another in an open panel keeps what is there.
+const step = ref(1)
+const belowWanted = computed(() => step.value > 1)
+const editorWanted = computed(() => step.value > 2)
+let stepTimer: ReturnType<typeof setTimeout> | null = null
+function nextStep() {
+  requestAnimationFrame(() => {
+    stepTimer = setTimeout(() => {
+      stepTimer = null
+      if (!props.task) return
+      step.value++
+      if (step.value < 3) nextStep()
+    }, 30)
+  })
+}
+watch(() => props.task?.id, (id, previousId) => {
+  if (previousId || !id) return
+  if (stepTimer) clearTimeout(stepTimer)
+  step.value = 1
+  nextStep()
+}, { immediate: true })
+onBeforeUnmount(() => {
+  if (stepTimer) clearTimeout(stepTimer)
+})
 // The description as plain text, for the moment before the editor is there. Text only: nothing of it is put in the page as HTML.
 const plainDescription = computed(() => {
-  if (RichEditor.value) return ''
+  if (RichEditor.value && editorWanted.value) return ''
   const html = (shownTask.value?.description ?? '').replace(/<(br|\/p|\/h[1-6]|\/li|\/blockquote|\/pre)\b[^>]*>/gi, '$&\n')
   return new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim() ?? ''
 })
@@ -211,7 +237,15 @@ function flushTitle(taskId = props.task?.id) {
   }
   if (!titleDirty) return
   titleDirty = false
-  if (taskId) updateTask(taskId, { title: titleDraft.value })
+  if (taskId) save({ title: titleDraft.value }, 'Could not rename the task', taskId)
+}
+
+// The store shows a change at once and puts it back when the server refuses it; this says so.
+function save(patch: Parameters<typeof updateTask>[1], failure: string, taskId = props.task?.id) {
+  if (!taskId) return
+  updateTask(taskId, patch).catch(() => {
+    toast.add({ title: failure, icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
 }
 
 watch(titleDraft, (v) => {
@@ -241,7 +275,12 @@ function flushDescription(taskId = props.task?.id) {
   const html = stripPendingPlaceholders(editorContent.value)
   ownSaves.push(html)
   if (ownSaves.length > 20) ownSaves.shift()
-  if (taskId) updateTask(taskId, { description: html })
+  if (!taskId) return
+  updateTask(taskId, { description: html }).catch(() => {
+    // The text stays in the editor and goes out again with the next edit, or when the panel closes.
+    if (props.task?.id === taskId) descDirty = true
+    toast.add({ title: 'Could not save the description', description: 'Copy your text before you leave this page.', icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
 }
 
 watch(editorContent, () => {
@@ -357,7 +396,7 @@ function addTagValue(value: string) {
   tagDraft.value = ''
   tagHighlight.value = -1
   if (!tag || !props.task || props.task.tags.includes(tag)) return
-  updateTask(props.task.id, { tags: [...props.task.tags, tag] })
+  save({ tags: [...props.task.tags, tag] }, 'Could not add the label')
 }
 
 function addTag() {
@@ -366,7 +405,7 @@ function addTag() {
 
 function removeTag(tag: string) {
   if (!props.task) return
-  updateTask(props.task.id, { tags: props.task.tags.filter(t => t !== tag) })
+  save({ tags: props.task.tags.filter(t => t !== tag) }, 'Could not remove the label')
 }
 
 function onTagKeydown(e: KeyboardEvent) {
@@ -505,7 +544,11 @@ async function setTaskVisibility(next: Visibility) {
 
 async function moveToColumn(columnId: string) {
   if (!props.task || props.task.columnId === columnId) return
-  await moveTask(props.task.id, columnId, null, null)
+  try {
+    await moveTask(props.task.id, columnId, null, null)
+  } catch {
+    toast.add({ title: 'Could not move the task', icon: 'i-lucide-alert-triangle', color: 'error' })
+  }
 }
 
 const stateItems = computed(() =>
@@ -521,7 +564,7 @@ const stateItems = computed(() =>
 
 const deleteOpen = ref(false)
 
-async function confirmDelete() {
+function confirmDelete() {
   if (!props.task) return
   deleteOpen.value = false
   const id = props.task.id
@@ -529,7 +572,9 @@ async function confirmDelete() {
   descDirty = false
   titleDirty = false
   emit('close')
-  await deleteTask(id)
+  deleteTask(id).catch(() => {
+    toast.add({ title: 'Could not move the task to the trash', icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
   toast.add({
     title: 'Task moved to Trash',
     icon: 'i-lucide-trash-2',
@@ -1013,7 +1058,7 @@ const menuItems = computed(() => [[
             </div>
             <!-- The text shows at once; the editor takes its place when its code has arrived. -->
             <p
-              v-else-if="!RichEditor"
+              v-else-if="!RichEditor || !editorWanted"
               class="min-h-0 flex-1 overflow-y-auto whitespace-pre-line px-5 py-3 text-sm text-default"
               data-description-text
             >
@@ -1031,7 +1076,7 @@ const menuItems = computed(() => [[
 
           <!-- Subtasks: an Asana-style checklist, nestable and drag-reorderable. -->
           <div
-            v-if="subtasks.length || !readonly"
+            v-if="belowWanted && (subtasks.length || !readonly)"
             class="shrink-0 border-t border-default px-5 py-2.5"
           >
             <p class="mb-1 text-xs font-medium text-muted">
@@ -1065,7 +1110,7 @@ const menuItems = computed(() => [[
               />
             </button>
             <KanbanTaskComments
-              v-if="shownTask"
+              v-if="shownTask && belowWanted"
               :key="shownTask.id"
               ref="thread"
               :class="activityOpen ? 'max-md:min-h-0 max-md:flex-1' : 'max-md:hidden'"

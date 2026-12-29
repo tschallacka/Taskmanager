@@ -97,48 +97,8 @@ function registerList(el: unknown, column: ProjectColumn) {
   else listEls.delete(column.id)
 }
 
-// Local mirror reorder so the DOM (already reverted by the handler below) snaps
-// to the drop position without waiting for the server round-trip.
-function applyLocalMove(taskId: string, columnId: string, beforeId: string | null, afterId: string | null) {
-  if (!board.value) return
-  const tasks = board.value.tasks
-  const task = tasks.find(t => t.id === taskId)
-  if (!task) return
-
-  const siblings = tasks
-    .filter(t => t.columnId === columnId && t.id !== taskId)
-    .sort((a, b) => a.position - b.position)
-
-  // Mirrors positionBetween on the server: the card named above the drop is the
-  // anchor and the bound below it comes from the whole column, not from the pair
-  // the DOM reported. A label filter or a collapsed column leaves cards out of
-  // that DOM, and splitting the reported pair would compute a slot a hidden card
-  // is already sitting in.
-  const beforeIdx = beforeId ? siblings.findIndex(t => t.id === beforeId) : -1
-  const afterIdx = afterId ? siblings.findIndex(t => t.id === afterId) : -1
-
-  let before: number | null = null
-  let after: number | null = null
-  if (beforeIdx >= 0) {
-    before = siblings[beforeIdx]!.position
-    after = siblings[beforeIdx + 1]?.position ?? null
-  } else if (afterIdx >= 0) {
-    before = siblings[afterIdx - 1]?.position ?? null
-    after = siblings[afterIdx]!.position
-  }
-
-  let position: number
-  if (before === null && after === null) {
-    position = afterId && !beforeId
-      ? (siblings[0]?.position ?? 1000) - 1000
-      : (siblings.at(-1)?.position ?? -1000) + 1000
-  } else if (before === null) position = (after as number) - 1000
-  else if (after === null) position = before + 1000
-  else position = Math.floor((before + after) / 2)
-
-  task.columnId = columnId
-  task.position = position
-  board.value = { ...board.value, tasks: [...tasks] }
+function failed(title: string) {
+  toast.add({ title, icon: 'i-lucide-alert-triangle', color: 'error' })
 }
 
 function handleDrop(evt: Sortable.SortableEvent) {
@@ -156,8 +116,8 @@ function handleDrop(evt: Sortable.SortableEvent) {
   // Revert the DOM: Vue owns it, state is the single source of truth.
   evt.from.insertBefore(itemEl, evt.from.children[evt.oldIndex ?? 0] ?? null)
 
-  applyLocalMove(taskId, toColumnId, beforeEl?.dataset.id ?? null, afterEl?.dataset.id ?? null)
-  moveTask(taskId, toColumnId, beforeEl?.dataset.id ?? null, afterEl?.dataset.id ?? null)
+  // The store draws the card at the drop at once and puts it back if the server refuses.
+  moveTask(taskId, toColumnId, beforeEl?.dataset.id ?? null, afterEl?.dataset.id ?? null).catch(() => failed('Could not move the task'))
 }
 
 function handleColumnDrop(evt: Sortable.SortableEvent) {
@@ -174,24 +134,7 @@ function handleColumnDrop(evt: Sortable.SortableEvent) {
 
   evt.from.insertBefore(itemEl, evt.from.children[evt.oldIndex ?? 0] ?? null)
 
-  // Optimistic local reorder.
-  if (board.value) {
-    const col = board.value.columns.find(c => c.id === columnId)
-    const siblings = board.value.columns
-      .filter(c => c.id !== columnId)
-      .sort((a, b) => a.position - b.position)
-    const before = beforeEl ? siblings.find(c => c.id === beforeEl.dataset.columnId)?.position ?? null : null
-    const after = afterEl ? siblings.find(c => c.id === afterEl.dataset.columnId)?.position ?? null : null
-    if (col) {
-      if (before === null && after === null) col.position = 0
-      else if (before === null) col.position = (after as number) - 1000
-      else if (after === null) col.position = before + 1000
-      else col.position = Math.floor((before + after) / 2)
-      board.value = { ...board.value, columns: [...board.value.columns] }
-    }
-  }
-
-  moveColumn(columnId, beforeEl?.dataset.columnId ?? null, afterEl?.dataset.columnId ?? null)
+  moveColumn(columnId, beforeEl?.dataset.columnId ?? null, afterEl?.dataset.columnId ?? null).catch(() => failed('Could not move the column'))
 }
 
 // Sortable instances follow the *set* of columns, not the board object. Watching
@@ -277,11 +220,12 @@ async function startCompose(columnId: string) {
 // with nothing typed there is nothing to keep. Anything typed is committed,
 // including on the way out — clicking away from a written card should not throw
 // the writing away.
-async function submitTask(columnId: string) {
+function submitTask(columnId: string) {
   const title = composingTitle.value.trim()
   composingTitle.value = ''
   if (!title) return
-  await createTask(props.projectId, columnId, title)
+  // The card is there at once; writing the next one does not wait for this one to be saved.
+  createTask(props.projectId, columnId, title).catch(() => failed(`Could not add "${title}"`))
 }
 
 // Enter adds and keeps the composer open so several cards land in a row. The
@@ -301,7 +245,7 @@ async function onComposerKeydown(e: KeyboardEvent, columnId: string) {
     e.preventDefault()
     submitting = true
     try {
-      await submitTask(columnId)
+      submitTask(columnId)
       await nextTick()
       focusIn<HTMLTextAreaElement>('[data-composer]')
     } finally {
@@ -315,9 +259,9 @@ async function onComposerKeydown(e: KeyboardEvent, columnId: string) {
   }
 }
 
-async function onComposerBlur(columnId: string) {
+function onComposerBlur(columnId: string) {
   if (submitting) return
-  await submitTask(columnId)
+  submitTask(columnId)
   closeComposer(columnId)
 }
 
@@ -333,11 +277,11 @@ async function startRename(column: ProjectColumn) {
   focusIn<HTMLInputElement>('[data-column-rename]', true)
 }
 
-async function commitRename(column: ProjectColumn) {
+function commitRename(column: ProjectColumn) {
   const id = renamingColumnId.value
   const name = renameValue.value.trim()
   renamingColumnId.value = null
-  if (id && name && name !== column.name) await renameColumn(id, name)
+  if (id && name && name !== column.name) renameColumn(id, name).catch(() => failed('Could not rename the column'))
 }
 
 const deletingColumn = ref<ProjectColumn | null>(null)
@@ -377,6 +321,10 @@ async function confirmDeleteColumn() {
   })
 }
 
+function pickColor(id: string, color: string | null) {
+  setColumnColor(id, color).catch(() => failed('Could not change the colour'))
+}
+
 // The palette as a submenu. Each entry carries its swatch as a `chip`, so the
 // list reads as colours rather than as colour names, and "Automatic" is how a
 // column goes back to the colour its name implies.
@@ -389,7 +337,7 @@ function colorMenu(column: ProjectColumn): DropdownMenuItem[][] {
       icon: 'i-lucide-wand-2',
       type: 'checkbox' as const,
       checked: !column.color,
-      onSelect: () => { if (column.color) setColumnColor(column.id, null) }
+      onSelect: () => { if (column.color) pickColor(column.id, null) }
     }],
     ACCENT_COLORS.map(color => ({
       label: color[0]!.toUpperCase() + color.slice(1),
@@ -400,7 +348,7 @@ function colorMenu(column: ProjectColumn): DropdownMenuItem[][] {
       // forwards its slots into submenus, so one template covers both levels.
       slot: 'color' as const,
       hex: colorHex(color),
-      onSelect: () => setColumnColor(column.id, color)
+      onSelect: () => pickColor(column.id, color)
     }))
   ]
 }
@@ -611,7 +559,7 @@ async function submitColumn() {
   const name = newColumnName.value.trim()
   newColumnName.value = ''
   addingColumn.value = false
-  if (name) await addColumn(props.projectId, name)
+  if (name) await addColumn(props.projectId, name).catch(() => failed(`Could not add "${name}"`))
 }
 
 // Labels, the assignee or a search: any of them on means the board is filtered (no drop slot, no folding).

@@ -54,6 +54,11 @@ const editorRef = ref()
 // With toolbarOnFocus the fixed command row waits until the text has focus. The bubble menu
 // over a selection is separate and shows either way.
 const focused = ref(false)
+// Its some twenty commands each ask the editor what they may do, so a row that waits is not built before it is needed.
+const toolbarWanted = ref(!props.toolbarOnFocus)
+watch(focused, () => {
+  toolbarWanted.value = true
+}, { once: true })
 function onEditorFocusOut(event: FocusEvent) {
   const next = event.relatedTarget as Node | null
   if (!next || !(event.currentTarget as HTMLElement).contains(next)) focused.value = false
@@ -356,6 +361,7 @@ const suggestionItems = computed<any[][]>(() => [
       <!-- Kept from taking focus: a press on a command must not move the caret out of the text,
            or the toolbar would hide under the press. -->
       <div
+        v-if="toolbarWanted"
         v-show="!toolbarOnFocus || focused"
         class="sticky top-0 z-10 flex shrink-0 items-center gap-2 border-b border-default bg-default px-3 py-2"
         @mousedown.prevent

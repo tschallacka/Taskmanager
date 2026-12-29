@@ -12,6 +12,13 @@ useSeoMeta({ title: 'Home' })
 const { session } = useAuth()
 const { ready, projects, allTasks, updateTask, ensureTasks, tasksLoaded, tasksFailed } = useProjects()
 
+const toast = useToast()
+function complete(id: string) {
+  updateTask(id, { completed: true }).catch(() => {
+    toast.add({ title: 'Could not update the task', icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
+}
+
 const greeting = computed(() => {
   const hour = new Date().getHours()
   const part = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'
@@ -322,7 +329,7 @@ function openTask(task: { id: string, projectId: string }) {
                   <button
                     class="flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-accented text-transparent transition-colors hover:border-success hover:text-success"
                     aria-label="Mark complete"
-                    @click.stop="updateTask(task.id, { completed: true })"
+                    @click.stop="complete(task.id)"
                   >
                     <UIcon
                       name="i-lucide-check"

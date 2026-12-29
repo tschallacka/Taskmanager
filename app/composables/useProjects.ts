@@ -11,6 +11,10 @@ import { isBoardFiltering, matchesBoardFilter } from '~/utils/boardFilter'
 import { countOpenTasks } from '~/utils/projectKind'
 import { createGeneration } from '~/utils/requestGeneration'
 import { earlyJson } from '~/utils/earlyFetch'
+import {
+  addTask, applyChanges, chainIds, createWriteQueue, dropTask, moveCard, moveUnder, newRowId, patchColumn, patchTask, placeColumn, putTask, slotBetween,
+  type BoardRows, type RowsChange
+} from '~/utils/boardWrites'
 
 // A permalink's window as the API returns it (server/utils/commentWindow.ts): the comments and what is left either side.
 interface CommentWindowPage {
@@ -341,10 +345,10 @@ export function boardPeople(): ProjectPerson[] {
 // Search over projects and tasks; owned by the init plugin.
 type ProjectSearchDoc = { id: string, type: 'project' | 'task', name: string, title: string, descriptionText: string }
 let _search: MiniSearch<ProjectSearchDoc> | null = null
-// What the index was last built from. A realtime burst re-reads the whole task
-// list, usually to find it unchanged, and rebuilding the index over every task
-// description each time is the expensive part of that.
-let _searchSignature = ''
+// What each entry of the index was made from. A realtime burst re-reads the
+// whole task list, usually to find it unchanged, and one edit changes one row,
+// so only the entries that differ are indexed again.
+const _indexed = new Map<string, string>()
 
 // The last state of boards opened this session, so going back to one draws it
 // at once and the fetch only has to correct it. Kept small: a board is cheap to
@@ -366,11 +370,10 @@ const _boardCache = new Map<string, {
 
 function cacheBoard(projectId: string) {
   // A board read with its trash showing is not the board as it normally opens.
-  if (!_board.value || _showTrashed.value) return
+  if (!_serverRows || _showTrashed.value) return
   _boardCache.delete(projectId)
   _boardCache.set(projectId, {
-    ..._board.value,
-    subtasks: _subtasks.value,
+    ..._serverRows,
     people: _people.value,
     commentCounts: _commentCounts.value,
     githubBadges: _githubBadges.value,
@@ -415,19 +418,168 @@ function toSearchDoc(row: TaskSearchRow): ProjectSearchDoc {
 
 function reindexSearch() {
   if (!_search) return
-  const signature = _projects.value.map(p => `${p.id}:${p.name}`).join(',')
-    + '|' + _allTasks.value.map(t => `${t.id}:${t.updatedAt}:${t.projectName}`).join(',')
-  if (signature === _searchSignature) return
-  _searchSignature = signature
-  _search.removeAll()
-  _search.addAll(_projects.value.map(p => ({
-    id: `project:${p.id}`,
-    type: 'project' as const,
-    name: p.name,
-    title: p.name,
-    descriptionText: ''
-  })))
-  _search.addAll(_allTasks.value.map(toSearchDoc))
+  const search = _search
+  const seen = new Set<string>()
+  const index = (id: string, signature: string, doc: () => ProjectSearchDoc) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    const known = _indexed.get(id)
+    if (known === signature) return
+    if (known !== undefined) search.discard(id)
+    search.add(doc())
+    _indexed.set(id, signature)
+  }
+  for (const p of _projects.value) {
+    index(`project:${p.id}`, p.name, () => ({ id: `project:${p.id}`, type: 'project', name: p.name, title: p.name, descriptionText: '' }))
+  }
+  for (const t of _allTasks.value) index(`task:${t.id}`, `${t.updatedAt}:${t.title}:${t.projectName}`, () => toSearchDoc(t))
+  for (const id of [..._indexed.keys()]) {
+    if (seen.has(id)) continue
+    search.discard(id)
+    _indexed.delete(id)
+  }
+}
+
+// ─── The person's own changes ───────────────────────────────
+
+// The open board as the server last gave it. `_board` and `_subtasks` are these rows with the waiting changes on top
+// (boardWrites.ts), so a click shows at once and a refused one goes back.
+type Rows = BoardRows<ProjectTask, ProjectColumn>
+type Change = RowsChange<ProjectTask, ProjectColumn>
+const taskPatch = (id: string, patch: Partial<ProjectTask>): Change => patchTask<ProjectTask, ProjectColumn>(id, patch)
+const columnPatch = (id: string, patch: Partial<ProjectColumn>): Change => patchColumn<ProjectTask, ProjectColumn>(id, patch)
+let _serverRows: Rows | null = null
+let _serverTrashed = 0
+// Moves on with each board the server sends, for what is read beside it; this person's own changes leave it alone.
+const _boardReads = ref(0)
+// The flat task list as the server last gave it; `_allTasks` is what is drawn.
+let _serverTaskRows: TaskSearchRow[] = []
+
+interface WaitingWrite {
+  // Null when the open screen does not know the row's board.
+  projectId: string | null
+  change?: Change
+  // The same change on the flat list; null takes the row out.
+  row?: (row: TaskSearchRow) => TaskSearchRow | null
+  // What it does to the count in the board's trash.
+  trash?: number
+}
+const _waiting: WaitingWrite[] = []
+// Counts answered changes, so a read that was on its way while one was saved is known to be out of date.
+let _answered = 0
+
+// A page that closes takes unsent changes with it, so the browser asks first while any are waiting.
+function askBeforeLeaving(event: BeforeUnloadEvent) {
+  event.preventDefault()
+}
+const _queue = createWriteQueue((waiting) => {
+  if (typeof window === 'undefined') return
+  if (waiting === 1) window.addEventListener('beforeunload', askBeforeLeaving)
+  else if (!waiting) window.removeEventListener('beforeunload', askBeforeLeaving)
+})
+const WRITE_TIMEOUT_MS = 30_000
+// Tasks made here that the server does not have yet, for the reads that need it to.
+const _creating = new Map<string, Promise<unknown>>()
+// Comments the server does not have yet, so a thread read in the meantime keeps them.
+const _unsentComments = new Map<string, TaskComment>()
+let _reloadTimer: ReturnType<typeof setTimeout> | null = null
+// Cards just put in the trash, so an Undo has them back at once.
+const _justTrashed = new Map<string, { task: ProjectTask, subtasks: ProjectTask[] }>()
+
+const boardKey = (projectId: string | null) => `board:${projectId}`
+const taskKey = (id: string) => `task:${id}`
+
+function drawBoard() {
+  if (!_serverRows) {
+    _board.value = null
+    _subtasks.value = []
+    _trashedCount.value = 0
+    return
+  }
+  const mine = _waiting.filter(write => write.projectId === null || write.projectId === _activeProjectId.value)
+  const rows = applyChanges(_serverRows, mine.flatMap(write => write.change ?? []))
+  if (_board.value?.columns !== rows.columns || _board.value.tasks !== rows.tasks) _board.value = { columns: rows.columns, tasks: rows.tasks }
+  if (_subtasks.value !== rows.subtasks) _subtasks.value = rows.subtasks
+  _trashedCount.value = Math.max(0, _serverTrashed + mine.reduce((sum, write) => sum + (write.trash ?? 0), 0))
+}
+
+function setServerBoard(rows: Rows | null, trashed = 0) {
+  _serverRows = rows
+  _serverTrashed = trashed
+  drawBoard()
+}
+
+function drawTaskRows() {
+  const changes = _waiting.flatMap(write => write.row ?? [])
+  _allTasks.value = changes.length
+    ? _serverTaskRows.flatMap(row => changes.reduce<TaskSearchRow | null>((current, change) => current && change(current), row) ?? [])
+    : _serverTaskRows
+}
+
+function setTaskRows(rows: TaskSearchRow[]) {
+  _serverTaskRows = rows
+  drawTaskRows()
+}
+
+function ingestBoard(projectId: string, board: BoardPayload) {
+  _boardReads.value++
+  setServerBoard({
+    columns: board.columns,
+    tasks: reconcileTasks(_serverRows?.tasks, board.tasks),
+    subtasks: reconcileTasks(_serverRows?.subtasks, board.subtasks ?? [])
+  }, board.trashedCount ?? 0)
+  _commentCounts.value = board.commentCounts ?? {}
+  _githubBadges.value = board.githubBadges ?? {}
+  _crewBoard.value = board.crewBoard ?? false
+  _shareAdmin.value = board.shareAdmin ?? false
+  _linkedCrews.value = board.linkedCrews ?? []
+  _boardMembers.value = board.members ?? []
+  _boardWatching.value = board.watching ?? false
+  ingestBoardFields(projectId, board.fields ?? [], board.fieldValues ?? {})
+}
+
+// Puts a saved change in the server's rows: the open board's, or those of a board left in the meantime.
+function commit(projectId: string, change: Change) {
+  if (projectId === _activeProjectId.value) {
+    if (_serverRows) _serverRows = change(_serverRows)
+    return
+  }
+  const cached = _boardCache.get(projectId)
+  if (cached) Object.assign(cached, change(cached))
+}
+
+/** Shows a change at once and sends it. The answer is committed by `saved`; a refusal puts the screen back and rejects. */
+async function write<R>(waiting: WaitingWrite, keys: string[], send: () => Promise<R>, saved: (answer: R) => void): Promise<R> {
+  _waiting.push(waiting)
+  drawBoard()
+  if (waiting.row) drawTaskRows()
+  const done = () => {
+    _waiting.splice(_waiting.indexOf(waiting), 1)
+    _answered++
+  }
+  try {
+    const answer = await _queue.run(keys, send)
+    done()
+    saved(answer)
+    return answer
+  } catch (error) {
+    done()
+    // The server may have saved it and lost the answer, so the board is read again.
+    if (waiting.projectId && waiting.projectId === _activeProjectId.value) void useProjects().reloadBoardQuiet(waiting.projectId)
+    throw error
+  } finally {
+    drawBoard()
+    if (waiting.row) drawTaskRows()
+  }
+}
+
+// The board a task is on, as far as this screen knows.
+function projectOfTask(id: string): string | null {
+  return findTask(id)?.projectId ?? _allTasks.value.find(row => row.id === id)?.projectId ?? null
+}
+
+function findTask(id: string): ProjectTask | undefined {
+  return _board.value?.tasks.find(task => task.id === id) ?? _subtasks.value.find(task => task.id === id)
 }
 
 // ─── helpers ────────────────────────────────────────────────
@@ -458,42 +610,6 @@ function upsertProject(project: Project) {
   reindexSearch()
 }
 
-function upsertBoardTask(task: ProjectTask) {
-  if (!_board.value || task.projectId !== _activeProjectId.value) return
-  if (task.parentTaskId) {
-    const list = [..._subtasks.value]
-    const idx = list.findIndex(t => t.id === task.id)
-    if (idx < 0) list.push(task)
-    else list[idx] = task
-    _subtasks.value = list
-    return
-  }
-  const tasks = [..._board.value.tasks]
-  const idx = tasks.findIndex(t => t.id === task.id)
-  if (idx < 0) tasks.push(task)
-  else tasks[idx] = task
-  _board.value = { ..._board.value, tasks }
-}
-
-function removeBoardTask(id: string) {
-  // The server cascades the delete through every depth of subtask beneath a
-  // removed card, so the local mirror has to drop the whole chain too.
-  const removedIds = new Set([id])
-  let grew = true
-  while (grew) {
-    grew = false
-    for (const t of _subtasks.value) {
-      if (t.parentTaskId && removedIds.has(t.parentTaskId) && !removedIds.has(t.id)) {
-        removedIds.add(t.id)
-        grew = true
-      }
-    }
-  }
-  _subtasks.value = _subtasks.value.filter(t => !removedIds.has(t.id))
-  if (!_board.value) return
-  _board.value = { ..._board.value, tasks: _board.value.tasks.filter(t => t.id !== id) }
-}
-
 function upsertSearchRow(task: ProjectTask) {
   // Search finds cards; a subtask is reached through its parent.
   if (task.parentTaskId) return
@@ -511,15 +627,15 @@ function upsertSearchRow(task: ProjectTask) {
     completedAt: task.completedAt ?? null,
     updatedAt: task.updatedAt
   }
-  const idx = _allTasks.value.findIndex(t => t.id === row.id)
-  if (idx < 0) _allTasks.value = [row, ..._allTasks.value]
-  else _allTasks.value = [..._allTasks.value.slice(0, idx), row, ..._allTasks.value.slice(idx + 1)]
+  const idx = _serverTaskRows.findIndex(t => t.id === row.id)
+  if (idx < 0) setTaskRows([row, ..._serverTaskRows])
+  else setTaskRows([..._serverTaskRows.slice(0, idx), row, ..._serverTaskRows.slice(idx + 1)])
   if (_countsLoaded.value) _countRows.value = [..._countRows.value.filter(t => t.id !== row.id), { id: row.id, projectId: row.projectId, columnId: row.columnId }]
   reindexSearch()
 }
 
 function removeSearchRow(id: string) {
-  _allTasks.value = _allTasks.value.filter(t => t.id !== id)
+  setTaskRows(_serverTaskRows.filter(t => t.id !== id))
   _countRows.value = _countRows.value.filter(t => t.id !== id)
   reindexSearch()
 }
@@ -530,6 +646,11 @@ function touchProject(projectId: string) {
     project.updatedAt = Date.now()
     _projects.value = [..._projects.value].sort((a, b) => b.updatedAt - a.updatedAt)
   }
+}
+
+/** Resolves once a task made here is saved; at once for any other. What hangs off a task cannot be read before that. */
+export function taskSaved(id: string): Promise<unknown> {
+  return _creating.get(id) ?? Promise.resolve()
 }
 
 // Read by every label chip on the board. Asked for through useProjects, each
@@ -556,6 +677,7 @@ export function initProjectsStore(
   search: MiniSearch<ProjectSearchDoc>
 ) {
   _search = search
+  _indexed.clear()
   _projects.value = projects
   reindexSearch()
   _ready.value = true
@@ -589,7 +711,7 @@ export function useProjects() {
         .then((tasks) => {
           // A team switch started while this was in flight: these rows are the old team's, so they are not applied.
           if (!token.isCurrent()) return
-          _allTasks.value = tasks
+          setTaskRows(tasks)
           _tasksLoaded.value = true
           _tasksFailed.value = false
           reindexSearch()
@@ -628,6 +750,7 @@ export function useProjects() {
   // open board or its label filter. The task index is refreshed only once it has been loaded.
   async function syncProjects() {
     const token = _generation.begin()
+    const answered = _answered
     const [projects, tasks] = await Promise.all([
       $fetch<Project[]>('/api/projects'),
       _tasksLoaded.value ? $fetch<TaskSearchRow[]>('/api/tasks') : Promise.resolve(null)
@@ -637,7 +760,14 @@ export function useProjects() {
     // A team switch during this sync: its task rows are the old team's, so they are dropped.
     if (!token.isCurrent()) return
     if (tasks) {
-      _allTasks.value = tasks
+      // One of this person's changes was saved while the list was on its way: the list may be from before it.
+      if (answered !== _answered) {
+        const latest = _answered
+        const again = await $fetch<TaskSearchRow[]>('/api/tasks')
+        if (!token.isCurrent()) return
+        // Still saving: the rows on screen are newer than any list. The next news brings the rest.
+        if (latest === _answered) setTaskRows(again)
+      } else setTaskRows(tasks)
       reindexSearch()
     } else if (_countsLoaded.value) {
       const rows = await $fetch<TaskCountRow[]>('/api/tasks?fields=counts')
@@ -652,10 +782,9 @@ export function useProjects() {
     _countsRequest = null
     _tasksFailed.value = false
     // Team switch: drop per-project board state, filters do not carry over.
-    _board.value = null
+    setServerBoard(null)
     _boardCache.clear()
     clearCustomFields()
-    _subtasks.value = []
     _people.value = []
     _commentCounts.value = {}
     _githubBadges.value = {}
@@ -663,13 +792,12 @@ export function useProjects() {
     _searchText.value = ''
     _assigneeFilter.value = null
     _showTrashed.value = false
-    _trashedCount.value = 0
     _activeProjectId.value = null
     // Another team's tasks must not show: a loaded index is fetched again for the new team.
     const hadTasks = _tasksLoaded.value
     const hadCounts = _countsLoaded.value
     _tasksLoaded.value = false
-    _allTasks.value = []
+    setTaskRows([])
     _countRows.value = []
     _countsLoaded.value = false
     await load()
@@ -730,7 +858,7 @@ export function useProjects() {
     const previous = _projects.value.find(p => p.id === id)
     const updated = await $fetch<Project>(`/api/projects/${id}/archive`, { method: 'POST', headers: realtimeHeaders() })
     _projects.value = _projects.value.filter(p => p.id !== id)
-    _allTasks.value = _allTasks.value.filter(t => t.projectId !== id)
+    setTaskRows(_serverTaskRows.filter(t => t.projectId !== id))
     reindexSearch()
     if (_activeProjectId.value === id) _archivedActive.value = { ...previous, ...updated }
     return updated
@@ -753,13 +881,12 @@ export function useProjects() {
   async function deleteProject(id: string, crewBoard = false) {
     await $fetch(crewBoard ? `/api/projects/${id}/crew-board` : `/api/projects/${id}`, { method: 'DELETE', headers: realtimeHeaders() })
     _projects.value = _projects.value.filter(p => p.id !== id)
-    _allTasks.value = _allTasks.value.filter(t => t.projectId !== id)
+    setTaskRows(_serverTaskRows.filter(t => t.projectId !== id))
     reindexSearch()
     _boardCache.delete(id)
     if (_activeProjectId.value === id) {
       _activeProjectId.value = null
-      _board.value = null
-      _subtasks.value = []
+      setServerBoard(null)
       _people.value = []
       _commentCounts.value = {}
       _githubBadges.value = {}
@@ -809,8 +936,9 @@ export function useProjects() {
         // fetch lands, and it is what held the click up. A board seen before
         // comes back as it was left; one never opened waits on the fetch.
         const cached = _boardCache.get(id)
-        _board.value = cached ? { columns: cached.columns, tasks: cached.tasks } : null
-        _subtasks.value = cached?.subtasks ?? []
+        // First, so the changes still waiting for this board are drawn on it.
+        _activeProjectId.value = id
+        setServerBoard(cached ? { columns: cached.columns, tasks: cached.tasks, subtasks: cached.subtasks } : null)
         _people.value = cached?.people ?? []
         _commentCounts.value = cached?.commentCounts ?? {}
         _githubBadges.value = cached?.githubBadges ?? {}
@@ -819,9 +947,8 @@ export function useProjects() {
         _linkedCrews.value = cached?.linkedCrews ?? []
         _boardMembers.value = cached?.members ?? []
         _boardWatching.value = cached?.watching ?? false
-        _trashedCount.value = 0
       }
-      _activeProjectId.value = id
+      const answered = _answered
       const url = boardUrl(id)
       const peopleUrl = `/api/projects/${id}/people`
       const [board, people] = await Promise.all([
@@ -834,18 +961,10 @@ export function useProjects() {
       ])
       // A board opened for a project that was deleted mid-flight should not stick.
       if (_activeProjectId.value === id) {
-        _board.value = { columns: board.columns, tasks: reconcileTasks(_board.value?.tasks, board.tasks) }
-        _subtasks.value = board.subtasks ?? []
         _people.value = people
-        _commentCounts.value = board.commentCounts ?? {}
-        _githubBadges.value = board.githubBadges ?? {}
-        _crewBoard.value = board.crewBoard ?? false
-        _shareAdmin.value = board.shareAdmin ?? false
-        _linkedCrews.value = board.linkedCrews ?? []
-        _boardMembers.value = board.members ?? []
-        _boardWatching.value = board.watching ?? false
-        _trashedCount.value = board.trashedCount ?? 0
-        ingestBoardFields(id, board.fields ?? [], board.fieldValues ?? {})
+        // A board shown from memory is newer than an answer that left before one of this person's changes was saved.
+        if (answered === _answered || !_serverRows) ingestBoard(id, board)
+        if (answered !== _answered) void reloadBoardQuiet(id)
       }
       _boardLoadError.value = boardLoadStateAfter(_boardLoadError.value, { type: 'loaded' })
       return board
@@ -866,9 +985,12 @@ export function useProjects() {
   }
 
   // Columns keep a sparse 1000-gap ordering; local sort mirrors the server's.
-  const boardColumns = computed(() =>
-    _board.value ? [..._board.value.columns].sort((a, b) => a.position - b.position) : []
-  )
+  // The list stays the same list while its columns do: every card gets one made from it, and a new one on each change to a
+  // task drew every card of the board again.
+  const boardColumns = computed<ProjectColumn[]>((previous) => {
+    const next = _board.value ? [..._board.value.columns].sort((a, b) => a.position - b.position) : []
+    return previous && previous.length === next.length && previous.every((column, i) => column === next[i]) ? previous : next
+  })
 
   function columnTasks(columnId: string) {
     return _tasksByColumn.value.get(columnId) ?? []
@@ -944,49 +1066,49 @@ export function useProjects() {
   }
 
   async function addColumn(projectId: string, name: string) {
-    const column = await $fetch<ProjectColumn>(`/api/projects/${projectId}/columns`, {
-      method: 'POST', headers: realtimeHeaders(),
-      body: { name }
-    })
-    if (_board.value && _activeProjectId.value === projectId) {
-      _board.value = { ..._board.value, columns: [..._board.value.columns, column] }
-    }
+    const id = newRowId()
+    const column = await write({
+      projectId,
+      change: (rows) => {
+        const live = rows.columns.filter(other => other.deletedAt == null)
+        return { ...rows, columns: [...rows.columns, { id, projectId, name, color: null, position: slotBetween(live, null, null), createdAt: Date.now() }] }
+      }
+    }, [boardKey(projectId)], () => $fetch<ProjectColumn>(`/api/projects/${projectId}/columns`, {
+      method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS,
+      body: { id, name }
+    }), saved => commit(projectId, rows => ({ ...rows, columns: [...rows.columns.filter(other => other.id !== saved.id), saved] })))
     touchProject(projectId)
     // Which columns read as finished is a fact about the column names, so any
     // change to them re-asks for the board shapes the sidebar counts against.
-    await syncProjects()
+    void syncProjects().catch(() => {})
     return column
+  }
+
+  function updateColumn(id: string, change: Change, body: Record<string, unknown>) {
+    const projectId = _activeProjectId.value
+    return write({ projectId, change }, [boardKey(projectId)], () => $fetch<ProjectColumn>(`/api/columns/${id}`, {
+      method: 'PUT', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS, body
+    }), saved => commit(saved.projectId, columnPatch(id, saved)))
   }
 
   // Colours the column's dot, or clears it back to the one its name implies.
   async function setColumnColor(id: string, color: string | null) {
-    const updated = await $fetch<ProjectColumn>(`/api/columns/${id}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { color }
-    })
-    patchBoardColumn(updated)
-    return updated
+    return updateColumn(id, columnPatch(id, { color }), { color })
   }
 
   async function renameColumn(id: string, name: string) {
-    const updated = await $fetch<ProjectColumn>(`/api/columns/${id}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { name }
-    })
-    patchBoardColumn(updated)
-    await syncProjects()
+    const updated = await updateColumn(id, columnPatch(id, { name }), { name })
+    void syncProjects().catch(() => {})
     return updated
   }
 
   async function moveColumn(id: string, beforeId: string | null, afterId: string | null) {
-    const updated = await $fetch<ProjectColumn>(`/api/columns/${id}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { beforeId, afterId }
-    })
-    patchBoardColumn(updated)
-    // Positions were possibly renumbered server-side; cheap reload keeps truth.
-    if (updated.projectId) await reloadBoardQuiet(updated.projectId)
-    await syncProjects()
+    const expected = placeColumn<ProjectTask, ProjectColumn>(id, beforeId, afterId)
+    const updated = await updateColumn(id, expected, { beforeId, afterId })
+    // Another place than the one worked out here means the server spread the columns out, so the others moved too.
+    if (_serverRows && expected(_serverRows).columns.find(column => column.id === id)?.position !== updated.position) {
+      void reloadBoardQuiet(updated.projectId)
+    }
     return updated
   }
 
@@ -1012,14 +1134,6 @@ export function useProjects() {
     return res
   }
 
-  function patchBoardColumn(column: ProjectColumn) {
-    if (!_board.value) return
-    const columns = [..._board.value.columns]
-    const idx = columns.findIndex(c => c.id === column.id)
-    if (idx >= 0) columns[idx] = column
-    _board.value = { ..._board.value, columns }
-  }
-
   // Reads a board without making it the open one. The AI chat inspects boards
   // the user is not looking at, and loadBoard would swap the board under them
   // while the route still points at the old one.
@@ -1033,42 +1147,61 @@ export function useProjects() {
 
   async function reloadBoardQuiet(projectId: string) {
     try {
-      const board = await $fetch<BoardPayload>(boardUrl(projectId))
-      if (_activeProjectId.value === projectId) {
-        _board.value = { columns: board.columns, tasks: reconcileTasks(_board.value?.tasks, board.tasks) }
-        _subtasks.value = board.subtasks ?? []
-        _commentCounts.value = board.commentCounts ?? {}
-        _githubBadges.value = board.githubBadges ?? {}
-        _crewBoard.value = board.crewBoard ?? false
-        _shareAdmin.value = board.shareAdmin ?? false
-        _linkedCrews.value = board.linkedCrews ?? []
-        _boardMembers.value = board.members ?? []
-        _boardWatching.value = board.watching ?? false
-        _trashedCount.value = board.trashedCount ?? 0
-        ingestBoardFields(projectId, board.fields ?? [], board.fieldValues ?? {})
-      }
+      const answered = _answered
+      const url = boardUrl(projectId)
+      const board = await $fetch<BoardPayload>(url)
+      if (_activeProjectId.value !== projectId) return
+      // Read before one of this person's changes was saved, or with the trash the other way: drawing it would undo that on
+      // screen, so it is read again once things are quiet.
+      if (answered !== _answered || url !== boardUrl(projectId)) return void reloadSoon(projectId)
+      ingestBoard(projectId, board)
     } catch { /* board may be gone; leave state as-is */ }
   }
 
-  async function createTask(projectId: string, columnId: string, title: string, description = '', tags: string[] = []) {
-    const task = await $fetch<ProjectTask>(`/api/projects/${projectId}/tasks`, {
-      method: 'POST', headers: realtimeHeaders(),
-      body: { columnId, title, description, tags }
-    })
-    upsertBoardTask(task)
-    upsertSearchRow(task)
-    touchProject(projectId)
-    return task
+  function reloadSoon(projectId: string) {
+    if (_reloadTimer) clearTimeout(_reloadTimer)
+    _reloadTimer = setTimeout(() => {
+      _reloadTimer = null
+      if (_activeProjectId.value === projectId) void reloadBoardQuiet(projectId)
+    }, 400)
   }
 
-  async function createSubtask(projectId: string, parentTaskId: string, title: string) {
-    const task = await $fetch<ProjectTask>(`/api/projects/${projectId}/tasks`, {
-      method: 'POST', headers: realtimeHeaders(),
-      body: { parentTaskId, title }
+  // The browser names the new row, so the card is the same card before and after it is saved: it can be opened, moved and
+  // edited at once, and those changes wait their turn behind it.
+  async function addRow(task: ProjectTask, body: Record<string, unknown>) {
+    const { projectId, id } = task
+    const request = write({ projectId, change: addTask(task) }, [boardKey(projectId), taskKey(id)], () => $fetch<ProjectTask>(`/api/projects/${projectId}/tasks`, {
+      method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS,
+      body: { ...body, id }
+    }), (saved) => {
+      commit(projectId, putTask(saved))
+      upsertSearchRow(saved)
     })
-    upsertBoardTask(task)
-    touchProject(projectId)
-    return task
+    _creating.set(id, request.catch(() => {}))
+    try {
+      const saved = await request
+      touchProject(projectId)
+      return saved
+    } finally {
+      _creating.delete(id)
+    }
+  }
+
+  function draftTask(projectId: string, columnId: string, title: string, id: string): ProjectTask {
+    const now = Date.now()
+    return {
+      id, projectId, columnId, title: title.trim() || 'Untitled', description: '', tags: [], visibility: 'customer',
+      assigneeId: null, dueOn: null, startOn: null, completedAt: null, parentTaskId: null, position: 0, createdAt: now, updatedAt: now
+    }
+  }
+
+  async function createTask(projectId: string, columnId: string, title: string, description = '', tags: string[] = []) {
+    return addRow({ ...draftTask(projectId, columnId, title, newRowId()), description, tags }, { columnId, title, description, tags })
+  }
+
+  async function createSubtask(projectId: string, parentTaskId: string, title: string, id = newRowId()) {
+    const parent = findTask(parentTaskId)
+    return addRow({ ...draftTask(projectId, parent?.columnId ?? '', title, id), parentTaskId, visibility: parent?.visibility }, { parentTaskId, title })
   }
 
   async function updateTask(id: string, patch: {
@@ -1081,94 +1214,102 @@ export function useProjects() {
     startOn?: string | null
     completed?: boolean
   }) {
-    const task = await $fetch<ProjectTask>(`/api/tasks/${id}`, { method: 'PUT', headers: realtimeHeaders(), body: patch })
-    upsertBoardTask(task)
-    upsertSearchRow(task)
+    // What the server will make of it. The description is left out: its editor already shows it, and putting the old text
+    // back after a failed save would throw away what was typed.
+    const shown: Partial<Pick<ProjectTask, 'title' | 'tags' | 'visibility' | 'assigneeId' | 'dueOn' | 'startOn' | 'completedAt'>> = {}
+    if (patch.title !== undefined) shown.title = patch.title.trim() || 'Untitled'
+    if (patch.tags !== undefined) shown.tags = [...new Set(patch.tags.map(tag => tag.trim().toLowerCase()).filter(Boolean))].slice(0, 10)
+    if (patch.visibility !== undefined) shown.visibility = patch.visibility
+    if (patch.assigneeId !== undefined) shown.assigneeId = patch.assigneeId
+    if (patch.dueOn !== undefined) shown.dueOn = patch.dueOn
+    if (patch.startOn !== undefined) shown.startOn = patch.startOn
+    if (patch.completed !== undefined) shown.completedAt = patch.completed ? Date.now() : null
+    return sendTask(id, patch, taskPatch(id, shown), row => row.id === id ? { ...row, ...shown } : row)
+  }
+
+  // One change to a task that exists. Changes to one task go out in order; a move also waits for the board's other moves,
+  // since the server places it by its neighbours.
+  async function sendTask(id: string, body: Record<string, unknown>, change: Change, row?: WaitingWrite['row'], alsoAfter: string[] = []) {
+    const task = await write({ projectId: projectOfTask(id), change, row }, [taskKey(id), ...alsoAfter], () => $fetch<ProjectTask>(`/api/tasks/${id}`, {
+      method: 'PUT', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS, body
+    }), (saved) => {
+      // Asked before the answer is put in: a place other than the one worked out here means the server spread the list out,
+      // which moved rows this answer says nothing about.
+      const expected = alsoAfter.length && saved.projectId === _activeProjectId.value && _serverRows
+        ? [...change(_serverRows).tasks, ...change(_serverRows).subtasks].find(other => other.id === id)?.position
+        : saved.position
+      commit(saved.projectId, rows => putTask<ProjectTask, ProjectColumn>(saved)(change(rows)))
+      upsertSearchRow(saved)
+      if (expected !== saved.position) reloadSoon(saved.projectId)
+    })
     if (_commentsTaskId.value === id) loadActivity(id).catch(() => {})
     touchProject(task.projectId)
     return task
   }
 
   async function moveTask(id: string, columnId: string, beforeId: string | null, afterId: string | null) {
-    const task = await $fetch<ProjectTask>(`/api/tasks/${id}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { columnId, beforeId, afterId }
-    })
-    upsertBoardTask(task)
-    upsertSearchRow(task)
-    if (_commentsTaskId.value === id) loadActivity(id).catch(() => {})
-    touchProject(task.projectId)
-    // The server may have spread the column's positions to make room, which
-    // moves siblings this response says nothing about.
-    await reloadBoardQuiet(task.projectId)
-    return task
+    return sendTask(id, { columnId, beforeId, afterId }, moveCard(id, columnId, beforeId, afterId),
+      row => row.id === id ? { ...row, columnId } : row, [boardKey(projectOfTask(id))])
   }
 
   // Same idea as moveTask, but for a subtask: it never changes column, and it
   // can be re-nested under a different parent (indent/outdent) instead of only
   // reordering among its current siblings.
   async function moveSubtask(id: string, parentTaskId: string, beforeId: string | null, afterId: string | null) {
-    const task = await $fetch<ProjectTask>(`/api/tasks/${id}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { parentTaskId, beforeId, afterId }
-    })
-    upsertBoardTask(task)
-    upsertSearchRow(task)
-    touchProject(task.projectId)
-    await reloadBoardQuiet(task.projectId)
-    return task
+    return sendTask(id, { parentTaskId, beforeId, afterId }, moveUnder(id, parentTaskId, beforeId, afterId), undefined, [boardKey(projectOfTask(id))])
   }
 
   // First call trashes the card, second removes it for good. The card leaves
   // the search index either way: a trashed task is not something a global
   // search should be able to open.
   async function deleteTask(id: string) {
-    const res = await $fetch<{ ok: boolean, permanent: boolean }>(`/api/tasks/${id}`, {
-      method: 'DELETE', headers: realtimeHeaders()
-    })
-    removeSearchRow(id)
-
-    // A subtask goes for good and never counted towards the trash. The server
-    // cascades the delete to its own subtasks too, so the local mirror has to
-    // drop the whole chain beneath it, not just the row itself.
-    if (_subtasks.value.some(t => t.id === id)) {
-      const removedIds = new Set([id])
-      let grew = true
-      while (grew) {
-        grew = false
-        for (const t of _subtasks.value) {
-          if (t.parentTaskId && removedIds.has(t.parentTaskId) && !removedIds.has(t.id)) {
-            removedIds.add(t.id)
-            grew = true
-          }
-        }
-      }
-      _subtasks.value = _subtasks.value.filter(t => !removedIds.has(t.id))
-      return res
+    const task = findTask(id)
+    const projectId = projectOfTask(id)
+    // A subtask goes for good, with everything under it, and never counted towards the trash. With the trash on screen a
+    // card stays where it is and goes grey.
+    const greys = !!task && !task.parentTaskId && task.deletedAt == null && _showTrashed.value
+    const trash = !task || task.parentTaskId ? 0 : task.deletedAt == null ? 1 : -1
+    const change: Change = greys ? taskPatch(id, { deletedAt: Date.now(), deletedVia: 'ui' }) : dropTask(id)
+    if (task && trash === 1) {
+      const chain = chainIds(id, _subtasks.value)
+      _justTrashed.set(id, { task, subtasks: _subtasks.value.filter(sub => chain.has(sub.id)) })
+      if (_justTrashed.size > 20) _justTrashed.delete(_justTrashed.keys().next().value!)
     }
-
-    if (_showTrashed.value && !res.permanent) {
-      // The trash is on screen, so the card stays put and goes grey instead of
-      // vanishing — a re-read is the cheapest way to get its deletedAt stamp.
-      if (_activeProjectId.value) await reloadBoardQuiet(_activeProjectId.value)
-      return res
-    }
-
-    removeBoardTask(id)
-    if (!res.permanent) _trashedCount.value += 1
-    else _trashedCount.value = Math.max(0, _trashedCount.value - 1)
-    const { [id]: _dropped, ...rest } = _commentCounts.value
-    _commentCounts.value = rest
+    const res = await write({ projectId, change, trash, row: row => row.id === id ? null : row }, [taskKey(id), boardKey(projectId)],
+      () => $fetch<{ ok: boolean, permanent: boolean }>(`/api/tasks/${id}`, { method: 'DELETE', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS }),
+      () => {
+        if (projectId) commit(projectId, change)
+        if (projectId === _activeProjectId.value) _serverTrashed += trash
+        removeSearchRow(id)
+      })
     return res
   }
 
   async function restoreTask(id: string) {
-    const res = await $fetch<{ ok: boolean, task: ProjectTask, restoredColumn: string | null }>(
-      `/api/tasks/${id}/restore`,
-      { method: 'POST', headers: realtimeHeaders() }
-    )
-    if (res.task) upsertSearchRow(res.task)
-    if (_activeProjectId.value) await reloadBoardQuiet(_activeProjectId.value)
+    const projectId = projectOfTask(id) ?? _justTrashed.get(id)?.task.projectId ?? _activeProjectId.value
+    const held = _justTrashed.get(id)
+    const change: Change = (rows) => {
+      const live = { deletedAt: null, deletedVia: null }
+      if (rows.tasks.some(row => row.id === id)) return taskPatch(id, live)(rows)
+      if (!held) return rows
+      const known = new Set(rows.subtasks.map(row => row.id))
+      return {
+        ...rows,
+        tasks: [...rows.tasks, { ...held.task, ...live }],
+        subtasks: [...rows.subtasks, ...held.subtasks.filter(row => !known.has(row.id))]
+      }
+    }
+    const res = await write({ projectId, change, trash: -1 }, [taskKey(id), boardKey(projectId)],
+      () => $fetch<{ ok: boolean, task: ProjectTask, restoredColumn: string | null }>(`/api/tasks/${id}/restore`, {
+        method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS
+      }), (answer) => {
+        if (projectId) commit(projectId, rows => answer.task ? putTask<ProjectTask, ProjectColumn>(answer.task)(change(rows)) : change(rows))
+        if (projectId === _activeProjectId.value) _serverTrashed = Math.max(0, _serverTrashed - 1)
+        if (answer.task) upsertSearchRow(answer.task)
+      })
+    _justTrashed.delete(id)
+    // Its column may have come back with it, and the cards beside it may have moved over.
+    if (projectId) void reloadBoardQuiet(projectId)
     return res
   }
 
@@ -1216,6 +1357,8 @@ export function useProjects() {
       _commentWindow.value = null
     }
     _commentsTaskId.value = taskId
+    // A task opened right after it was made has nothing to read until the server has it.
+    if (_creating.has(taskId)) await taskSaved(taskId)
     const [comments] = await Promise.all([
       $fetch<TaskComment[]>(`/api/tasks/${taskId}/comments`),
       loadActivity(taskId).catch(() => {})
@@ -1240,8 +1383,10 @@ export function useProjects() {
         _commentWindow.value = state
         return comments
       }
-      _comments.value = comments
-      _commentCounts.value = { ..._commentCounts.value, [taskId]: comments.length }
+      const saved = new Set(comments.map(c => c.id))
+      const unsent = [..._unsentComments.values()].filter(c => c.taskId === taskId && !saved.has(c.id))
+      _comments.value = [...comments, ...unsent]
+      _commentCounts.value = { ..._commentCounts.value, [taskId]: _comments.value.length }
     }
     return comments
   }
@@ -1249,40 +1394,85 @@ export function useProjects() {
   // Staff updates start internal unless asked otherwise; the server ignores the
   // choice for a customer contact, whose updates are always customer-visible.
   // replyTo is the id of the comment this one answers; the server checks the author may see it.
-  async function addComment(taskId: string, body: string, visibility?: Visibility, replyTo?: string) {
-    const comment = await $fetch<TaskComment>(`/api/tasks/${taskId}/comments`, {
-      method: 'POST', headers: realtimeHeaders(),
-      body: { body, visibility, ...(replyTo ? { replyTo } : {}) }
-    })
-    _comments.value = [..._comments.value, comment]
-    _commentCounts.value = { ..._commentCounts.value, [taskId]: (_commentCounts.value[taskId] ?? 0) + 1 }
-    return comment
+  // The author is who the comment is signed with until the server's copy takes its place.
+  async function addComment(
+    taskId: string, body: string, visibility?: Visibility, replyTo?: string,
+    author: { userId: string, userName: string | null, replyTo?: CommentReplyPreview | null } = { userId: '', userName: null }
+  ) {
+    const id = newRowId()
+    const show = (comment: TaskComment | null) => {
+      if (_commentsTaskId.value !== taskId) return
+      const known = _comments.value.some(c => c.id === id)
+      if (!comment) _comments.value = _comments.value.filter(c => c.id !== id)
+      else _comments.value = known ? _comments.value.map(c => c.id === id ? comment : c) : [..._comments.value, comment]
+    }
+    const count = (by: number) => {
+      _commentCounts.value = { ..._commentCounts.value, [taskId]: Math.max(0, (_commentCounts.value[taskId] ?? 0) + by) }
+    }
+    const draft: TaskComment = { id, taskId, body, visibility: visibility ?? 'customer', createdAt: Date.now(), createdVia: 'ui', ...author }
+    _unsentComments.set(id, draft)
+    show(draft)
+    count(1)
+    try {
+      const comment = await _queue.run([taskKey(taskId)], () => $fetch<TaskComment>(`/api/tasks/${taskId}/comments`, {
+        method: 'POST', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS,
+        body: { id, body, visibility, ...(replyTo ? { replyTo } : {}) }
+      }))
+      _unsentComments.delete(id)
+      show(comment)
+      return comment
+    } catch (error) {
+      _unsentComments.delete(id)
+      show(null)
+      count(-1)
+      throw error
+    }
+  }
+
+  // Shows a change to one comment at once, and puts the comment back when the server refuses it.
+  async function changeComment<R>(taskId: string, commentId: string, patch: Partial<TaskComment>, body: Record<string, unknown>) {
+    const before = _comments.value.find(c => c.id === commentId)
+    const show = (change: Partial<TaskComment>) => {
+      _comments.value = _comments.value.map(c => c.id === commentId ? { ...c, ...change } : c)
+    }
+    show(patch)
+    try {
+      const updated = await _queue.run([taskKey(taskId)], () => $fetch<R>(`/api/tasks/${taskId}/comments/${commentId}`, {
+        method: 'PUT', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS, body
+      }))
+      show(updated as Partial<TaskComment>)
+      return updated
+    } catch (error) {
+      if (before) show(before)
+      throw error
+    }
   }
 
   async function editComment(taskId: string, commentId: string, body: string) {
-    const updated = await $fetch<Pick<TaskComment, 'id' | 'body' | 'editedAt'>>(`/api/tasks/${taskId}/comments/${commentId}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { body }
-    })
-    _comments.value = _comments.value.map(c => c.id === commentId ? { ...c, ...updated } : c)
-    return updated
+    return changeComment<Pick<TaskComment, 'id' | 'body' | 'editedAt'>>(taskId, commentId, { body }, { body })
   }
 
   async function setCommentVisibility(taskId: string, commentId: string, visibility: Visibility) {
-    const updated = await $fetch<Pick<TaskComment, 'id' | 'visibility'>>(`/api/tasks/${taskId}/comments/${commentId}`, {
-      method: 'PUT', headers: realtimeHeaders(),
-      body: { visibility }
-    })
-    _comments.value = _comments.value.map(c => c.id === commentId ? { ...c, visibility: updated.visibility ?? visibility } : c)
-    return updated
+    return changeComment<Pick<TaskComment, 'id' | 'visibility'>>(taskId, commentId, { visibility }, { visibility })
   }
 
   async function deleteComment(taskId: string, commentId: string) {
-    await $fetch(`/api/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE', headers: realtimeHeaders() })
-    const before = _comments.value.length
+    const before = _comments.value.find(c => c.id === commentId)
+    const count = (by: number) => {
+      if (before) _commentCounts.value = { ..._commentCounts.value, [taskId]: Math.max(0, (_commentCounts.value[taskId] ?? 1) + by) }
+    }
     _comments.value = _comments.value.filter(c => c.id !== commentId)
-    if (_comments.value.length < before) {
-      _commentCounts.value = { ..._commentCounts.value, [taskId]: Math.max(0, (_commentCounts.value[taskId] ?? 1) - 1) }
+    count(-1)
+    try {
+      await _queue.run([taskKey(taskId)], () => $fetch<{ ok: boolean }>(`/api/tasks/${taskId}/comments/${commentId}`, {
+        method: 'DELETE', headers: realtimeHeaders(), timeout: WRITE_TIMEOUT_MS
+      }))
+    } catch (error) {
+      if (before && _commentsTaskId.value === taskId && !_comments.value.some(c => c.id === commentId)) {
+        _comments.value = [..._comments.value, before].sort((a, b) => a.createdAt - b.createdAt)
+      }
+      count(1)
+      throw error
     }
   }
 
@@ -1354,6 +1544,7 @@ export function useProjects() {
     isReadOnlyBoard,
     activeProjectId: _activeProjectId,
     board: _board,
+    boardReads: _boardReads,
     boardLoadError: _boardLoadError,
     subtasks: _subtasks,
     people: _people,

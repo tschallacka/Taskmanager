@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { taskSaved } from '~/composables/useProjects'
 import { realtimeHeaders } from '~/composables/useRealtime'
 import { errorMessage, untypedFetch } from '~/utils/untypedFetch'
 import { blockedSummaryWithHidden, blockerCandidates, blockerSearchNote, blockerStateWords, candidateCountWords, emptySearchWords } from '~/utils/taskBlockers'
@@ -32,6 +33,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
+    await taskSaved(props.taskId)
     const body = await request<{ blocked: boolean, blockers: BlockerView[] }>(url())
     if (mine !== latest) return
     blocked.value = body.blocked
