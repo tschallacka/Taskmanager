@@ -1,3 +1,4 @@
+import { taskSaved } from '~/composables/useProjects'
 import { realtimeHeaders } from '~/composables/useRealtime'
 import { errorMessage, untypedFetch } from '~/utils/untypedFetch'
 
@@ -99,7 +100,7 @@ const request = untypedFetch
  * (this panel, a teammate or an agent), so the links are read again.
  */
 export function useGithub(taskId: MaybeRefOrGetter<string>) {
-  const { activeProjectId, board } = useProjects()
+  const { activeProjectId, boardReads } = useProjects()
 
   const links = ref<GithubLink[]>([])
   const settings = ref<GithubSettings | null>(null)
@@ -113,6 +114,7 @@ export function useGithub(taskId: MaybeRefOrGetter<string>) {
     const mine = ++latest
     loading.value = true
     try {
+      await taskSaved(toValue(taskId))
       const rows = await request<GithubLink[]>(url())
       if (mine === latest) links.value = rows
     } finally {
@@ -155,7 +157,7 @@ export function useGithub(taskId: MaybeRefOrGetter<string>) {
     load()
   }, { immediate: true })
 
-  watch(board, () => {
+  watch(boardReads, () => {
     if (!refreshing.value) load()
   })
 

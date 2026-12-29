@@ -2,6 +2,15 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.62.0 - 2026-12-29
+
+- **What you do shows at once.** Adding, moving, finishing, assigning, renaming, labelling, deleting and restoring a task, its dates, custom fields and subtasks, comments, and adding, renaming, colouring and moving a column no longer wait for the server. The change is drawn first and sent after; a refused one goes back with a message. Changes to one task go out in the order they were made, and closing the page while some are still on their way asks first (`app/utils/boardWrites.ts`, `app/composables/useProjects.ts`, `app/composables/useCustomFields.ts`, `tests/instant-actions.test.ts`).
+- **Moving a card no longer downloads the whole board again.** It is read again only when the server had to space the column out. A board read that left before a change was saved no longer undoes that change on screen.
+- **A new task, column or comment is named by the browser,** so it can be opened, moved and edited before it is saved. The server takes only ids in its own form and never touches a row that has the id already (`server/utils/clientIds.ts`).
+- **A description that could not be saved says so** and stays in the editor. Before, nothing was said.
+- **A change to one task draws one card again, not the whole board.** Every card and its right-click menu was drawn again on each change, because the list of columns was a new list each time (`app/composables/useProjects.ts`).
+- **The task panel opens in steps:** the title, the properties and the description as text first, then the subtasks and the thread, then the editor. The editor's command row is built when the text gets the focus, and the GitHub links are read again only when the server sends a board (`app/components/kanban/TaskDrawer.vue`, `app/components/RichEditor.vue`, `app/composables/useGithub.ts`).
+
 ## 0.61.0 - 2026-12-29
 
 - **A first load and a link to a task start faster.** The page asks for the session, the projects, the settings and the board while the app's code is still loading, and the app no longer waits for each in turn before it draws (`app/spa-loading-template.html`, `app/utils/earlyFetch.ts`, `app/plugins/`, `app/composables/useProjects.ts`). A board loads only its own code: the other views, the task panel, the text editor, the search and the chat load apart (`app/pages/projects/[id].vue`, `app/layouts/app.vue`, `app/components/kanban/TaskDrawer.vue`). Small files are joined and compressed at build time, and the browser no longer fetches the whole app ahead (`nuxt.config.ts`). The board's own queries run side by side (`server/api/projects/[id]/board.get.ts`). On the test copy a board asked for 79 files and requests instead of 139, with 431 KB of code instead of 793 KB.

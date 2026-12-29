@@ -31,6 +31,14 @@ const shown = computed(() => {
   return [...list].sort((a, b) => (a.dueOn ?? '9999').localeCompare(b.dueOn ?? '9999'))
 })
 
+const toast = useToast()
+// The list shows the change at once; a refused one goes back, and this says so.
+function change(id: string, patch: Parameters<typeof updateTask>[1]) {
+  updateTask(id, patch).catch(() => {
+    toast.add({ title: 'Could not update the task', icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
+}
+
 const overdueCount = computed(() => mine.value.filter(overdue).length)
 
 function open(task: { id: string, projectId: string }) {
@@ -84,8 +92,8 @@ function setView(next: 'list' | 'board') {
       class="min-h-0 flex-1"
       :tasks="mine"
       @open="open"
-      @complete="updateTask($event.id, { completed: true })"
-      @schedule="(id, dueOn) => updateTask(id, { dueOn })"
+      @complete="change($event.id, { completed: true })"
+      @schedule="(id, dueOn) => change(id, { dueOn })"
     />
 
     <nav
@@ -146,7 +154,7 @@ function setView(next: 'list' | 'board') {
               ? 'border-success bg-success text-inverted'
               : 'border-accented text-transparent hover:border-success hover:text-success'"
             :aria-label="task.completedAt != null ? 'Mark incomplete' : 'Mark complete'"
-            @click.stop="updateTask(task.id, { completed: task.completedAt == null })"
+            @click.stop="change(task.id, { completed: task.completedAt == null })"
           >
             <UIcon
               name="i-lucide-check"

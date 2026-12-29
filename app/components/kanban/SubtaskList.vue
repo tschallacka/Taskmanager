@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Sortable from 'sortablejs'
+import { newRowId } from '~/utils/boardWrites'
 import { errorMessage } from '~/utils/untypedFetch'
 import { queryWithoutTask, taskPanelPath } from '~/utils/taskPanelUrl'
 
@@ -58,12 +59,12 @@ async function addSubtask() {
     return
   }
   draft.value = ''
+  draftInput.value?.focus()
   try {
     await createSubtask(activeProject.value.id, props.parentTaskId, title)
-    await nextTick()
-    draftInput.value?.focus()
   } catch (e) {
-    draft.value = title
+    // The next one may be half typed by now, and that is not overwritten.
+    if (!draft.value) draft.value = title
     toast.add({ title: errorMessage(e, 'Could not add the subtask'), icon: 'i-lucide-alert-triangle', color: 'error' })
   }
 }
@@ -107,25 +108,22 @@ function focusRow(id: string) {
   el.select()
 }
 
-async function commitTitle(sub: { id: string, title: string }, input: HTMLInputElement): Promise<boolean> {
+function commitTitle(sub: { id: string, title: string }, input: HTMLInputElement): boolean {
   const title = input.value.trim()
   if (!title) {
     input.value = sub.title
     return false
   }
   if (title === sub.title) return true
-  try {
-    await updateTask(sub.id, { title })
-    return true
-  } catch {
+  updateTask(sub.id, { title }).catch(() => {
     input.value = sub.title
     toast.add({ title: 'Could not rename the subtask', icon: 'i-lucide-alert-triangle', color: 'error' })
-    return false
-  }
+  })
+  return true
 }
 
-async function onRowBlur(sub: { id: string, title: string }, event: Event) {
-  await commitTitle(sub, event.target as HTMLInputElement)
+function onRowBlur(sub: { id: string, title: string }, event: Event) {
+  commitTitle(sub, event.target as HTMLInputElement)
 }
 
 // Enter commits the rename and immediately opens a fresh row right after this
@@ -133,29 +131,24 @@ async function onRowBlur(sub: { id: string, title: string }, event: Event) {
 // of today's Enter-just-blurs.
 async function onRowEnter(sub: { id: string, title: string }, event: Event) {
   const input = event.target as HTMLInputElement
-  if (!(await commitTitle(sub, input))) return
+  if (!commitTitle(sub, input)) return
   if (!activeProject.value) return
 
   const before = subtasks.value
   const idx = before.findIndex(t => t.id === sub.id)
   const nextSiblingId = before[idx + 1]?.id ?? null
 
-  let created
-  try {
-    created = await createSubtask(activeProject.value.id, props.parentTaskId, '')
-  } catch {
+  // Named here, so the row can be placed and typed in while it is still being saved.
+  const id = newRowId()
+  createSubtask(activeProject.value.id, props.parentTaskId, '', id).catch(() => {
     toast.add({ title: 'Could not add the subtask', icon: 'i-lucide-alert-triangle', color: 'error' })
-    return
-  }
+  })
   // createSubtask always appends at the end; when the row we just edited was
-  // not already last, slot the new one in right after it instead.
-  if (nextSiblingId) {
-    try {
-      await moveSubtask(created.id, props.parentTaskId, sub.id, nextSiblingId)
-    } catch { /* leave it at the end rather than fail the whole add */ }
-  }
+  // not already last, slot the new one in right after it instead. A failed
+  // move leaves it at the end rather than failing the whole add.
+  if (nextSiblingId) moveSubtask(id, props.parentTaskId, sub.id, nextSiblingId).catch(() => {})
   await nextTick()
-  focusRow(created.id)
+  focusRow(id)
 }
 
 function onRowEscape(sub: { title: string }, event: Event) {
@@ -207,7 +200,9 @@ function handleDrop(evt: Sortable.SortableEvent) {
   // Revert the DOM: Vue owns it, state is the single source of truth.
   evt.from.insertBefore(itemEl, evt.from.children[evt.oldIndex ?? 0] ?? null)
 
-  moveSubtask(subId, props.parentTaskId, beforeEl?.dataset.id ?? null, afterEl?.dataset.id ?? null)
+  moveSubtask(subId, props.parentTaskId, beforeEl?.dataset.id ?? null, afterEl?.dataset.id ?? null).catch(() => {
+    toast.add({ title: 'Could not move the subtask', icon: 'i-lucide-alert-triangle', color: 'error' })
+  })
 }
 
 function destroySortable() {

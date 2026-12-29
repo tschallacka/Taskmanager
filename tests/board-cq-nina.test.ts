@@ -20,11 +20,14 @@ const composable = readFileSync(new URL('../app/composables/useProjects.ts', imp
 test('a board answer is written only while the page is still on that board (reply branch)', () => {
   const at = composable.indexOf('const [board, people] = await Promise.all')
   const block = composable.slice(at, composable.indexOf('_boardLoadError.value = boardLoadStateAfter', at))
-  assert.match(block, /if \(_activeProjectId\.value === id\) \{[\s\S]*_boardMembers\.value = board\.members \?\? \[\]/)
+  assert.match(block, /if \(_activeProjectId\.value === id\) \{[\s\S]*ingestBoard\(id, board\)/)
+  // A reload has the same guard.
+  assert.match(composable, /if \(_activeProjectId\.value !== projectId\) return\n[\s\S]{0,400}ingestBoard\(projectId, board\)/)
 })
 
-test('the people are written from the board answer, the board cache or a reload of the same board, and nowhere else', () => {
-  assert.equal(composable.match(/_boardMembers\.value = /g)?.length, 3)
+test('the people are written from a board answer (a load or a reload, both through ingestBoard) or the board cache, and nowhere else', () => {
+  assert.equal(composable.match(/_boardMembers\.value = /g)?.length, 2)
+  assert.equal(composable.match(/ingestBoard\((id|projectId), board\)/g)?.length, 2)
   assert.match(composable, /_boardMembers\.value = cached\?\.members \?\? \[\]/)
   assert.match(composable, /_boardMembers\.value = board\.members \?\? \[\]/)
 })

@@ -8,6 +8,7 @@ import { publishFromEvent } from '../../../utils/realtime'
 import { notifyComment } from '../../../utils/notifyEvents'
 import { fireRules, newRuleChain } from '../../../utils/ruleEngine'
 import { attachReplyPreviews, resolveReplyTarget, signedName } from '../../../utils/taskComments'
+import { newRowIdFrom, requireInserted } from '../../../utils/clientIds'
 import { aroundComment, allEarlierThan, allLaterThan } from '../../../utils/commentWindow'
 
 export default defineEventHandler(async (event) => {
@@ -63,7 +64,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 405, message: 'Method not allowed' })
   }
 
-  const payload = await readBody<{ body?: string, visibility?: Visibility, replyTo?: string | null }>(event)
+  const payload = await readBody<{ id?: string, body?: string, visibility?: Visibility, replyTo?: string | null }>(event)
   const body = payload.body?.trim()
   if (!body) throw createError({ statusCode: 400, message: 'Comment body is required' })
   if (payload.visibility !== undefined && !VISIBILITIES.includes(payload.visibility)) {
@@ -72,8 +73,8 @@ export default defineEventHandler(async (event) => {
 
   const replyToId = await resolveReplyTarget(id, payload.replyTo, project.audience)
 
-  const [comment] = await db.insert(taskComments).values({
-    id: genId(),
+  const [inserted] = await db.insert(taskComments).values({
+    id: newRowIdFrom(payload.id, genId),
     taskId: id,
     userId: event.context.session.user.id,
     body,
@@ -82,12 +83,13 @@ export default defineEventHandler(async (event) => {
     createdVia: 'ui',
     replyToId,
     createdAt: Date.now()
-  }).returning()
+  }).onConflictDoNothing({ target: taskComments.id }).returning()
+  const comment = requireInserted(inserted)
 
-  await notifyComment(project, _task, event.context.session.user.id, body, comment!.visibility === 'internal', replyToId, comment!.id)
+  await notifyComment(project, _task, event.context.session.user.id, body, comment.visibility === 'internal', replyToId, comment.id)
   // A comment is an event too: the rules hear about it once it is saved.
   await fireRules({ type: 'comment_added', projectId: project.id, taskId: id, actorId: event.context.session.user.id, actorIsAgent: false, detail: null }, newRuleChain()).catch(() => {})
   await publishFromEvent(event, { type: 'board', projectId: _task.projectId })
-  const [withPreview] = await attachReplyPreviews(id, [comment!], project.audience)
+  const [withPreview] = await attachReplyPreviews(id, [comment], project.audience)
   return { ...withPreview!, userName: event.context.session.user.name, keyName: null }
 })

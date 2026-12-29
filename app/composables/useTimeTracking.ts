@@ -1,3 +1,4 @@
+import { taskSaved } from '~/composables/useProjects'
 import { realtimeHeaders, useResourceListener } from '~/composables/useRealtime'
 import { parseDuration } from '#shared/utils/duration'
 import { todayIso } from '~/utils/dueDate'
@@ -91,6 +92,7 @@ export function useTaskTime(taskId: MaybeRefOrGetter<string | null | undefined>)
     }
     loading.value = true
     try {
+      await taskSaved(id)
       const rows = await request<TimeEntry[]>(`/api/tasks/${id}/time`)
       if (mine === latest) entries.value = rows
     } catch {
