@@ -15,7 +15,10 @@ const tabs = [
 
 function isActive(to: string | null) {
   if (!to) return false
-  return route.path === to || route.path.startsWith(`${to}/`)
+  if (route.path === to) return true
+  // Home, Inbox and the other pages live under /projects too, so Projects is lit only on the list of projects and on a board.
+  if (to === '/projects') return route.path === '/projects/browse' || typeof route.params.id === 'string'
+  return route.path.startsWith(`${to}/`)
 }
 
 // The floating New sits above the bar, as the sidebar's New does: it opens the new-project dialog.

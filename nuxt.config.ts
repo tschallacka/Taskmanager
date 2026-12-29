@@ -44,10 +44,18 @@ export default defineNuxtConfig({
     }
   },
 
+  // A tab left open over a deploy asks for a file that is gone: it reloads at once, also when a part of a page is missing and
+  // not only on the next click to another page.
+  experimental: {
+    emitRouteChunkError: 'automatic-immediate'
+  },
+
   compatibilityDate: '2025-01-15',
 
   nitro: {
     preset: 'bun',
+    // The built files are compressed once, at build time and at the highest level, not again for every visitor.
+    compressPublicAssets: { gzip: true, brotli: true },
     // The help pages in docs/ ship inside the server build, so a deployed instance has the same
     // pages the repository has. server/utils/helpStore.ts reads them as `assets:docs`.
     serverAssets: [
@@ -88,6 +96,15 @@ export default defineNuxtConfig({
   },
 
   vite: {
+    build: {
+      rollupOptions: {
+        output: {
+          // Joins small files that several pages share. Without it a board asked for about 90 files, and a browser fetches only
+          // six at a time from a server without HTTP/2.
+          experimentalMinChunkSize: 40_000
+        }
+      }
+    },
     resolve: {
       dedupe: [
         '@tiptap/core',
@@ -184,7 +201,19 @@ export default defineNuxtConfig({
       ]
     },
     workbox: {
-      globPatterns: ['**/*.{js,css,html,svg,ico}'],
+      // Only the page itself is fetched ahead. It was every file of the app (2.7 MB, the 3D office and the diagram code
+      // included), on the first visit and again after a deploy, beside the requests of the board being opened.
+      globPatterns: ['*.{html,svg,ico}', '_nuxt/entry*.css'],
+      // The rest is kept once it has been used. A built file's name changes with its content, so a kept one is never stale.
+      runtimeCaching: [{
+        urlPattern: /\/_nuxt\/.+\.(?:js|css)$/,
+        handler: 'CacheFirst',
+        options: {
+          cacheName: 'taskmanager-assets',
+          expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 60 },
+          cacheableResponse: { statuses: [200] }
+        }
+      }],
       // Web Push: show what the server sends and open it on a click.
       importScripts: ['/push-sw.js']
     },

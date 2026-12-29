@@ -10,6 +10,7 @@ import { matchesTagRequirements, type TagRequirement } from '#shared/utils/tags'
 import { isBoardFiltering, matchesBoardFilter } from '~/utils/boardFilter'
 import { countOpenTasks } from '~/utils/projectKind'
 import { createGeneration } from '~/utils/requestGeneration'
+import { earlyJson } from '~/utils/earlyFetch'
 
 // A permalink's window as the API returns it (server/utils/commentWindow.ts): the comments and what is left either side.
 interface CommentWindowPage {
@@ -543,6 +544,12 @@ export function boardLabelColor(tag: string): string | null {
 
 // ─── init (called from plugin) ──────────────────────────────
 
+// The first load of the project list, which the plugin starts and does not wait for. It never rejects.
+let _initialProjects: Promise<unknown> = Promise.resolve()
+export function trackInitialProjects(load: Promise<unknown>) {
+  _initialProjects = load
+}
+
 // The flat task list is not part of the start: ensureTasks() fetches it the first time a screen or the search reads it.
 export function initProjectsStore(
   projects: Project[],
@@ -815,12 +822,15 @@ export function useProjects() {
         _trashedCount.value = 0
       }
       _activeProjectId.value = id
-      await refreshArchivedActive(id)
+      const url = boardUrl(id)
+      const peopleUrl = `/api/projects/${id}/people`
       const [board, people] = await Promise.all([
         // A request that never completes is a failure after the timeout, not a spinner (boardLoad.ts).
-        withTimeout($fetch<BoardPayload>(boardUrl(id)), BOARD_LOAD_TIMEOUT_MS),
+        withTimeout(earlyJson(url, () => $fetch<BoardPayload>(url)), BOARD_LOAD_TIMEOUT_MS),
         // The picker is not worth failing the board over.
-        $fetch<ProjectPerson[]>(`/api/projects/${id}/people`).catch(() => _people.value)
+        earlyJson(peopleUrl, () => $fetch<ProjectPerson[]>(peopleUrl)).catch(() => _people.value),
+        // The board is drawn only once its project row is known: the row says whether this person is a customer.
+        _initialProjects.then(() => refreshArchivedActive(id))
       ])
       // A board opened for a project that was deleted mid-flight should not stick.
       if (_activeProjectId.value === id) {

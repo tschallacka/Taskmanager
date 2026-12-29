@@ -28,6 +28,18 @@ interface Task {
 
 const props = defineProps<{ task: Task | null }>()
 
+// The editor is the largest part of the panel's code (about 150 KB compressed), so the panel opens without it.
+const RichEditor = shallowRef<typeof import('~/components/RichEditor.vue').default | null>(null)
+import('~/components/RichEditor.vue').then((module) => {
+  RichEditor.value = module.default
+}).catch(() => {})
+// The description as plain text, for the moment before the editor is there. Text only: nothing of it is put in the page as HTML.
+const plainDescription = computed(() => {
+  if (RichEditor.value) return ''
+  const html = (shownTask.value?.description ?? '').replace(/<(br|\/p|\/h[1-6]|\/li|\/blockquote|\/pre)\b[^>]*>/gi, '$&\n')
+  return new DOMParser().parseFromString(html, 'text/html').body.textContent?.trim() ?? ''
+})
+
 const emit = defineEmits<{ close: [] }>()
 
 const toast = useToast()
@@ -674,10 +686,16 @@ const menuItems = computed(() => [[
             </template>
           </UDropdownMenu>
 
+          <!-- The number and the edit time are a second row under the controls: beside them there was no room, and Close fell to
+               a row of its own. This empty span is the row break. -->
+          <span
+            aria-hidden="true"
+            class="order-last basis-full"
+          />
           <!-- The task number, with a copy control: the link to the task goes on the clipboard, as a number that is a link
                in a rich editor. One compact element, so it fits a phone-width panel. -->
           <span
-            class="inline-flex min-w-0 max-w-[11rem] shrink-0 items-center gap-0.5 font-mono text-xs text-muted"
+            class="order-last inline-flex min-w-0 max-w-[11rem] shrink-0 items-center gap-0.5 font-mono text-xs text-muted"
             data-testid="task-number"
           >
             <span
@@ -704,7 +722,7 @@ const menuItems = computed(() => [[
           <!-- Board and last-edited time, kept to one quiet line; the exact
                timestamps live in the tooltip. -->
           <span
-            class="min-w-0 flex-1 truncate text-xs text-dimmed"
+            class="order-last min-w-0 flex-1 truncate text-xs text-dimmed"
             :title="`Created ${fullDate(shownTask.createdAt)}\nUpdated ${fullDate(shownTask.updatedAt)}`"
           >
             <template v-if="activeProject">{{ activeProject.name }} · </template>edited {{ relativeTime(shownTask.updatedAt) }}
@@ -718,7 +736,7 @@ const menuItems = computed(() => [[
             value-key="value"
             size="xs"
             aria-label="Who sees this task"
-            class="shrink-0 w-44"
+            class="w-44 shrink-0 max-md:order-last max-md:w-full md:ml-auto"
             :ui="{ content: 'z-[80] min-w-fit max-w-[calc(100vw-2rem)]' }"
             @update:model-value="(v: string) => setTaskVisibility(v as Visibility)"
           />
@@ -732,6 +750,7 @@ const menuItems = computed(() => [[
             :title="expanded ? 'Back to panel width' : 'Open as page'"
             :aria-pressed="expanded ? 'true' : 'false'"
             class="shrink-0"
+            :class="readonly ? 'ml-auto' : 'max-md:ml-auto'"
             @click="expanded = !expanded"
           />
 
@@ -992,6 +1011,14 @@ const menuItems = computed(() => [[
             >
               <ReadOnlyRichText :content="shownTask.description" />
             </div>
+            <!-- The text shows at once; the editor takes its place when its code has arrived. -->
+            <p
+              v-else-if="!RichEditor"
+              class="min-h-0 flex-1 overflow-y-auto whitespace-pre-line px-5 py-3 text-sm text-default"
+              data-description-text
+            >
+              {{ plainDescription }}
+            </p>
             <RichEditor
               v-else
               v-model="editorContent"

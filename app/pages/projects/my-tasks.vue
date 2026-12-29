@@ -154,7 +154,7 @@ function setView(next: 'list' | 'board') {
             />
           </button>
           <span
-            class="min-w-0 flex-1 truncate text-sm"
+            class="min-w-0 flex-1 text-sm max-sm:line-clamp-2 sm:truncate"
             :class="task.completedAt != null ? 'text-dimmed line-through' : 'text-default'"
           >{{ task.title }}</span>
           <span class="hidden max-w-48 shrink-0 items-center gap-1.5 truncate rounded-md bg-elevated px-2 py-0.5 text-xs text-muted sm:flex">
@@ -162,7 +162,7 @@ function setView(next: 'list' | 'board') {
             {{ task.projectName }}
           </span>
           <span
-            class="w-16 shrink-0 text-right text-xs tabular-nums"
+            class="shrink-0 text-right text-xs tabular-nums sm:w-16"
             :class="overdue(task) ? 'font-medium text-error' : 'text-dimmed'"
           >{{ task.dueOn ? format(dueDayToMs(task.dueOn), 'MMM d') : '' }}</span>
         </li>

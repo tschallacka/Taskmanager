@@ -428,6 +428,13 @@ function columnMenu(column: ProjectColumn): DropdownMenuItem[][] {
 // there is nothing trashed in state to draw.
 const liveColumns = computed(() => boardColumns.value.filter(column => !isTrashed(column)))
 
+// Where each column's cards can move to. One list per column that changes with the columns only: a list made in the template
+// is new on every render, and every card of the board would draw again for it.
+const moveTargets = computed(() => new Map(boardColumns.value.map(column => [
+  column.id,
+  liveColumns.value.filter(other => other.id !== column.id)
+])))
+
 // The page's New task button (row 2): opens the composer in the first column, the same as that column's Add task.
 function newTask() {
   const first = liveColumns.value[0]
@@ -1003,7 +1010,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
             :task="task"
             :comment-count="commentCount(task.id)"
             :readonly="isCustomerView"
-            :columns="liveColumns.filter(other => other.id !== column.id)"
+            :columns="moveTargets.get(column.id)"
             :customer-board="!!activeProject?.customerId"
             :compact="compactCards"
             @open="emit('openTask', $event)"

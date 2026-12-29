@@ -2,6 +2,12 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.61.0 - 2026-12-29
+
+- **A first load and a link to a task start faster.** The page asks for the session, the projects, the settings and the board while the app's code is still loading, and the app no longer waits for each in turn before it draws (`app/spa-loading-template.html`, `app/utils/earlyFetch.ts`, `app/plugins/`, `app/composables/useProjects.ts`). A board loads only its own code: the other views, the task panel, the text editor, the search and the chat load apart (`app/pages/projects/[id].vue`, `app/layouts/app.vue`, `app/components/kanban/TaskDrawer.vue`). Small files are joined and compressed at build time, and the browser no longer fetches the whole app ahead (`nuxt.config.ts`). The board's own queries run side by side (`server/api/projects/[id]/board.get.ts`). On the test copy a board asked for 79 files and requests instead of 139, with 431 KB of code instead of 793 KB.
+- **A link to a board in another workspace opens it,** instead of saying you have no access. That includes a project shared with a second customer (`app/pages/projects/[id].vue`, `server/utils/workspaces.ts`).
+- **Phone and sidebar repairs.** The chat button no longer covers the round New button, only one tab of the bottom bar is lit, task titles in My tasks take two lines, the task panel's Close button stays in the top row, and Goals, Portfolios and Timesheet are in the sidebar once (`app/components/AiChatWidget.vue`, `app/components/BottomTabBar.vue`, `app/pages/projects/my-tasks.vue`, `app/components/ProjectsListPanel.vue`).
+
 ## 0.60.11 - 2026-12-28
 
 - **Security: "Team only" ends the customer's access.** Since 0.57.0, a project that had been shared with a customer and was then set back to Team only, or moved to another customer, stayed readable for the first customer's contacts: the project's customer was cleared, and its share row was not. Both go now. Projects set to Team only before this release keep their old share row until Team only is chosen again in the board's customer menu (`server/utils/projectCustomerInvite.ts`, `server/api/projects/[id].ts`, `app/pages/projects/[id].vue`, `tests/customer-access-ends-db.test.ts`).

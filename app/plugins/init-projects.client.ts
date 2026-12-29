@@ -1,13 +1,21 @@
 import MiniSearch from 'minisearch'
-import { initProjectsStore } from '~/composables/useProjects'
+import { initProjectsStore, trackInitialProjects } from '~/composables/useProjects'
 import { loadInitialProjects } from '~/utils/projectsInitialLoad'
+import { earlyJson, rememberSignedIn } from '~/utils/earlyFetch'
 import type { Project } from '~/composables/useProjects'
 import { readSession } from '~/composables/useAuth'
 
 type BoardSearchDoc = { id: string, type: 'project' | 'task', name: string, title: string, descriptionText: string }
 
-export default defineNuxtPlugin(async () => {
+// Loads the project list. The app does not wait for it: the pages show their loading state until `ready`, and a board opened
+// by a direct link asks for its own data at the same time (loadBoard waits for this list where it needs it).
+export default defineNuxtPlugin(() => {
+  trackInitialProjects(start().catch(() => {}))
+})
+
+async function start() {
   const { data: session } = await readSession()
+  rememberSignedIn(Boolean(session))
   if (!session) return
 
   // A tab coming back to the front reads the open board again, so a blocker finished in another tab shows
@@ -38,7 +46,7 @@ export default defineNuxtPlugin(async () => {
   // retry fails too, the store stays not ready and the page keeps its loading line (not "No projects yet"). The task list is loaded
   // on first use (ensureTasks), not here.
   await loadInitialProjects(
-    () => $fetch<Project[]>('/api/projects'),
+    () => earlyJson('/api/projects', () => $fetch<Project[]>('/api/projects')),
     projects => initProjectsStore(projects, boardSearch)
   )
-})
+}

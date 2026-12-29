@@ -18,7 +18,7 @@ const { activeTeamId, teams, isPending: teamsPending } = useTeams()
 // A customer contact or guest sees the projects shared with them in their own group (AppSidebar), so the PROJECTS list
 // leaves them out for a person with no team: each shared project is listed once. Like the sidebar, nothing is hidden
 // while the teams load.
-const { data: sharedData } = useFetch<{ groups: { projects: { id: string }[] }[], contact: boolean }>('/api/shared-with-me', { key: 'shared-with-me', server: false, lazy: true })
+const { data: sharedData } = useFetch<{ groups: { projects: { id: string }[] }[], contact: boolean }>('/api/shared-with-me', { key: 'shared-with-me', server: false, lazy: true, dedupe: 'defer' })
 const sharedIds = computed(() => new Set((sharedData.value?.groups ?? []).flatMap(group => group.projects.map(project => project.id))))
 const listedProjects = computed(() => projects.value.filter(project => panelListsProject({ teamCount: teams.value.length, sharedIds: sharedIds.value, teamsPending: teamsPending.value }, project.id)))
 const mayCreate = computed(() => mayCreateProjects({ teamCount: teams.value.length, contact: sharedData.value?.contact ?? false, teamsPending: teamsPending.value }))
@@ -213,9 +213,7 @@ const WORKSPACE_LINKS = [
   { to: '/projects/inbox', label: 'Inbox', icon: 'i-lucide-inbox' },
   { to: '/projects/my-tasks', label: 'My tasks', icon: 'i-lucide-circle-check' },
   { to: '/projects/browse', label: 'All projects', icon: 'i-lucide-folder-search' },
-  { to: '/projects/goals', label: 'Goals', icon: 'i-lucide-target' },
-  { to: '/projects/portfolios', label: 'Portfolios', icon: 'i-lucide-layout-grid' },
-  { to: '/projects/timesheet', label: 'Timesheet', icon: 'i-lucide-clock' },
+  // Goals, Portfolios and Timesheet are in the sidebar's Planning group (AppSidebar), once.
   { to: '/projects/profile', label: 'Profile', icon: 'i-lucide-user-round' }
 ]
 

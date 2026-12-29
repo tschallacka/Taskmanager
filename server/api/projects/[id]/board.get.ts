@@ -77,12 +77,16 @@ export default defineEventHandler(async (event) => {
   }
   const subtasks = rows.filter(t => t.parentTaskId && hasLiveTopLevelAncestor(t))
 
-  const counts = tasks.length
+  const taskIds = tasks.map(t => t.id)
+  const allTaskIds = [...tasks, ...subtasks].map(t => t.id)
+  const viewerId = event.context.session.user.id
+
+  const countComments = async () => tasks.length
     ? await db
         .select({ taskId: taskComments.taskId, total: count() })
         .from(taskComments)
         .where(and(
-          inArray(taskComments.taskId, tasks.map(t => t.id)),
+          inArray(taskComments.taskId, taskIds),
           commentVisibilityFilter(project.audience)
         ))
         .groupBy(taskComments.taskId)
@@ -92,48 +96,62 @@ export default defineEventHandler(async (event) => {
   // even when the trashed rows were not asked for. A live task never sits in a
   // trashed column — deleting one hands its tasks to a neighbour — so the two
   // counts do not overlap.
-  let trashedCount = 0
-  if (!isCustomer) {
-    const [trashedTasks] = await db
-      .select({ total: count() })
-      .from(projectTasks)
-      .where(and(eq(projectTasks.projectId, id), isNotNull(projectTasks.deletedAt), isNull(projectTasks.parentTaskId)))
-
-    const [trashedColumns] = await db
-      .select({ total: count() })
-      .from(projectColumns)
-      .where(and(eq(projectColumns.projectId, id), isNotNull(projectColumns.deletedAt)))
-
-    trashedCount = Number(trashedTasks?.total ?? 0) + Number(trashedColumns?.total ?? 0)
+  const countTrashed = async () => {
+    if (isCustomer) return 0
+    const [[trashedTasks], [trashedColumns]] = await Promise.all([
+      db
+        .select({ total: count() })
+        .from(projectTasks)
+        .where(and(eq(projectTasks.projectId, id), isNotNull(projectTasks.deletedAt), isNull(projectTasks.parentTaskId))),
+      db
+        .select({ total: count() })
+        .from(projectColumns)
+        .where(and(eq(projectColumns.projectId, id), isNotNull(projectColumns.deletedAt)))
+    ])
+    return Number(trashedTasks?.total ?? 0) + Number(trashedColumns?.total ?? 0)
   }
 
   // Custom fields are the team's own: a contact's board carries neither the
   // definitions nor anyone's values.
-  const fields = isCustomer ? [] : await listFields(id)
-  const fieldValues = fields.length ? await loadFieldValues([...tasks, ...subtasks].map(t => t.id)) : {}
-
-  // Cards' GitHub badges, from the cache only (see githubBadges.ts); the board never calls GitHub.
-  const githubBadges = await githubBadgesForBoard(id, [...tasks, ...subtasks].map(t => t.id), project.audience)
-
-  // Blocked-by marks for the cards: one batch for the whole board, not a query per task.
-  // A customer gets blocked only; the open blockers' ids are staff-only (see blockedMark).
-  const blockedStates = await blockedStatesOn(id, tasks.map(t => t.id))
-  const marks = new Map(tasks.map(t => [t.id, blockedMark(blockedStates.get(t.id) ?? { blocked: false, openBlockerIds: [] }, project.audience)]))
+  const loadFields = async () => {
+    const fields = isCustomer ? [] : await listFields(id)
+    return { fields, fieldValues: fields.length ? await loadFieldValues(allTaskIds) : {} }
+  }
 
   // The top bar's people and the "notify me" flag come with the board, so a visit is this call and the picker call.
   // The people are the members list (staff only, as /members serves them), masked the way /members masks them.
-  const viewerId = event.context.session.user.id
-  // The viewer's vault role on this board, read once: the members masking uses it, and shareAdmin is the same admin rule the guest
-  // listing applies (Speed, Nina's SHOULD 2): the Share button's waiting count loads on board open only for an admin.
-  const viewerRole = isCustomer ? null : await vaultRoleOf(project, viewerId)
-  const members = project.audience === 'staff'
-    ? await maskEmails(viewerId, await listProjectPeople(project), { sharesBoard: true, managesBoard: viewerRole === 'manager' })
-    : []
+  const loadPeople = async () => {
+    // The viewer's vault role on this board, read once: the members masking uses it, and shareAdmin is the same admin rule the guest
+    // listing applies (Speed, Nina's SHOULD 2): the Share button's waiting count loads on board open only for an admin.
+    const viewerRole = isCustomer ? null : await vaultRoleOf(project, viewerId)
+    const members = project.audience === 'staff'
+      ? await maskEmails(viewerId, await listProjectPeople(project), { sharesBoard: true, managesBoard: viewerRole === 'manager' })
+      : []
+    return { shareAdmin: viewerRole === 'manager', members }
+  }
+
+  // None of these needs another's answer, so they run side by side: one after the other, the board waited for each in turn.
+  const [counts, trashedCount, { fields, fieldValues }, githubBadges, blockedStates, { shareAdmin, members }, watching, crewBoard, linkedCrews] = await Promise.all([
+    countComments(),
+    countTrashed(),
+    loadFields(),
+    // Cards' GitHub badges, from the cache only (see githubBadges.ts); the board never calls GitHub.
+    githubBadgesForBoard(id, allTaskIds, project.audience),
+    // Blocked-by marks for the cards: one batch for the whole board, not a query per task.
+    blockedStatesOn(id, taskIds),
+    loadPeople(),
+    isCustomer ? false : isWatching(id, viewerId),
+    isCustomer ? false : isCrewBoard(id),
+    // The crews working on this board when it is a real board (the office tab's choice); never for a customer.
+    isCustomer ? [] : crewsOfRealBoard(id)
+  ])
+  // A customer gets blocked only; the open blockers' ids are staff-only (see blockedMark).
+  const marks = new Map(tasks.map(t => [t.id, blockedMark(blockedStates.get(t.id) ?? { blocked: false, openBlockerIds: [] }, project.audience)]))
 
   return {
     audience: project.audience,
-    watching: isCustomer ? false : await isWatching(id, viewerId),
-    shareAdmin: viewerRole === 'manager',
+    watching,
+    shareAdmin,
     members,
     columns,
     tasks: tasks.map(task => ({ ...task, ...marks.get(task.id) })),
@@ -141,9 +159,8 @@ export default defineEventHandler(async (event) => {
     fields,
     fieldValues,
     githubBadges,
-    crewBoard: !isCustomer && await isCrewBoard(id),
-    // The crews working on this board when it is a real board (the office tab's choice); never for a customer.
-    linkedCrews: isCustomer ? [] : await crewsOfRealBoard(id),
+    crewBoard,
+    linkedCrews,
     commentCounts: Object.fromEntries(counts.map(c => [c.taskId, Number(c.total)])),
     trashedCount
   }

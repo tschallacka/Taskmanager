@@ -1,4 +1,5 @@
 import { createAuthClient } from 'better-auth/vue'
+import { fetchWithEarly, rememberSignedIn } from '~/utils/earlyFetch'
 import { createSessionCache } from '~/utils/sessionCache'
 import { readSessionFromStore, type SessionAnswer, type SessionValue } from '~/utils/sessionRead'
 import { emailOTPClient, genericOAuthClient, inferAdditionalFields, organizationClient, twoFactorClient } from 'better-auth/client/plugins'
@@ -6,6 +7,8 @@ import { passkeyClient } from '@better-auth/passkey/client'
 
 const authClient = createAuthClient({
   baseURL: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000',
+  // The first session read uses the request the page started before this code arrived (utils/earlyFetch.ts).
+  fetchOptions: { customFetchImpl: fetchWithEarly },
   plugins: [
     organizationClient(),
     twoFactorClient(),
@@ -50,6 +53,7 @@ export function useAuth() {
 
   async function signOut() {
     await authClient.signOut()
+    rememberSignedIn(false)
     window.location.href = '/login'
   }
 

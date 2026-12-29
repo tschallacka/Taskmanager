@@ -8,6 +8,29 @@
     }
   } catch (e) {}
 </script>
+<script>
+  // Asks for what the first screen needs while the app's JavaScript is still on its way (taken once by app/utils/earlyFetch.ts).
+  // Only for somebody who was signed in on the last visit, and never on a page a visitor can open.
+  try {
+    if (localStorage.getItem('tm-signed-in') === '1' && window.fetch && /^\/($|projects|office|team|people|settings|admin|shared-with-me)/.test(location.pathname)) {
+      var early = { at: Date.now(), answers: {} }
+      var ask = function (path) {
+        early.answers[path] = fetch(path, { credentials: 'same-origin' })
+        early.answers[path].catch(function () {})
+      }
+      ask('/api/auth/get-session')
+      ask('/api/projects')
+      ask('/api/settings')
+      // A board's id is longer than the name of any page beside it (/projects/portfolios).
+      var board = /^\/projects\/([a-z0-9]{14,})(\/|$)/.exec(location.pathname)
+      if (board) {
+        ask('/api/projects/' + board[1] + '/board')
+        ask('/api/projects/' + board[1] + '/people')
+      }
+      window.__tmEarly = early
+    }
+  } catch (e) {}
+</script>
 <style>
   html { --spa-bg: #fff; --spa-fg: #5f6368; }
   html.spa-dark { --spa-bg: #18181b; --spa-fg: #a1a1aa; color-scheme: dark; }

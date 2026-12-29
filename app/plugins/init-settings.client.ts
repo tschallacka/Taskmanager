@@ -1,12 +1,10 @@
-import { authClient, readSession } from '~/composables/useAuth'
-import { loadUserSettings } from '~/composables/useUserSettings'
+import { readSession } from '~/composables/useAuth'
+import { applyRememberedColors, loadUserSettings } from '~/composables/useUserSettings'
 
-export default defineNuxtPlugin(async () => {
-  const sessionState = authClient.useSession()
-  const session = sessionState.value.isPending
-    ? (await readSession()).data
-    : sessionState.value.data
-  if (!session) return
-
-  await loadUserSettings()
+// The app does not wait for the settings: it starts in the colours of the last visit, and the answer corrects them.
+export default defineNuxtPlugin(() => {
+  applyRememberedColors()
+  readSession()
+    .then(({ data: session }) => session ? loadUserSettings() : undefined)
+    .catch(() => {})
 })

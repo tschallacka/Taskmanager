@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db'
 import { member, organization, projects } from '../db/schema'
 import { customerIdsOf } from './auth-helpers'
+import { projectsOfCustomers } from './customerProjects'
 import { guestProjectIdsOf } from './guests'
 
 /**
@@ -29,12 +30,13 @@ export function workspaceTeam(teamIds: Set<string>, projectTeamId: string | null
 
 /** Where a board opens for this person, or null when they cannot open it at all. */
 export async function workspaceOf(userId: string, projectId: string): Promise<{ teamId: string | null, teamName: string | null } | null> {
-  const { teamIds, filter } = await reachOf(userId)
+  const [{ teamIds, filter }, customerIds] = await Promise.all([reachOf(userId), customerIdsOf(userId)])
   const [row] = await db
     .select({ teamId: projects.teamId, teamName: organization.name })
     .from(projects)
     .leftJoin(organization, eq(organization.id, projects.teamId))
-    .where(and(eq(projects.id, projectId), filter))
+    // A project shared with a second customer opens for that customer's contacts too (sessionProjectFilter lets them in).
+    .where(and(eq(projects.id, projectId), or(filter, projectsOfCustomers(customerIds))))
   if (!row) return null
   const teamId = workspaceTeam(teamIds, row.teamId)
   return { teamId, teamName: teamId ? row.teamName : null }

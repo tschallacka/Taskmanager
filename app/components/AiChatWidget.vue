@@ -159,10 +159,10 @@ function openTarget(m: ChatMessage) {
 </script>
 
 <template>
-  <!-- Floating launcher -->
+  <!-- Floating launcher. On a phone it sits above the round New button (BottomTabBar), not on top of it. -->
   <button
     v-if="!open"
-    class="fixed bottom-5 right-5 z-60 flex size-10 cursor-pointer items-center justify-center rounded-full border border-primary/30 bg-elevated text-primary shadow-md transition-all hover:border-primary/60 hover:bg-primary/10 active:scale-95 max-lg:bottom-20"
+    class="fixed bottom-5 right-5 z-60 flex size-10 cursor-pointer items-center justify-center rounded-full border border-primary/30 bg-elevated text-primary shadow-md transition-all hover:border-primary/60 hover:bg-primary/10 active:scale-95 max-lg:right-6 max-lg:bottom-[calc(8.75rem+env(safe-area-inset-bottom,0px))]"
     aria-label="Open Sprocket chat"
     @click="toggle"
   >
