@@ -121,7 +121,7 @@ function cancelLabels() {
       :class="layout === 'column' ? [LIST_CELL_WIDTH.assignee, 'min-w-0'] : ''"
       @click.stop
     >
-      <UDropdownMenu
+      <OnDemandMenu
         :items="assignItems"
         :content="{ align: 'end', collisionPadding: 12 }"
       >
@@ -149,7 +149,7 @@ function cancelLabels() {
             class="truncate"
           >{{ personById(task.assigneeId)!.name || personById(task.assigneeId)!.email }}</span>
         </button>
-      </UDropdownMenu>
+      </OnDemandMenu>
     </span>
 
     <span

@@ -108,7 +108,7 @@ const dropdownItems = computed<DropdownMenuItem[]>(() => {
 
 <template>
   <div>
-    <UDropdownMenu
+    <OnDemandMenu
       :items="dropdownItems"
       :content="{ align: 'start', collisionPadding: 12 }"
       :ui="{ content: 'w-56' }"
@@ -150,7 +150,7 @@ const dropdownItems = computed<DropdownMenuItem[]>(() => {
           class="size-3.5 shrink-0 opacity-50"
         />
       </button>
-    </UDropdownMenu>
+    </OnDemandMenu>
 
     <TeamJoinCreateModals
       v-model:create-open="showCreateModal"

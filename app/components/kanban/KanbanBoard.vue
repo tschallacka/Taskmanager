@@ -813,7 +813,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
     @due="onPhoneDue"
     @delete="onPhoneDelete"
   />
-  <UModal
+  <OnDemandModal
     v-if="board"
     v-model:open="phoneDeleteOpen"
     title="Delete task?"
@@ -833,7 +833,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
         @click="confirmPhoneDelete"
       />
     </template>
-  </UModal>
+  </OnDemandModal>
   <div
     v-if="board"
     ref="boardEl"
@@ -939,23 +939,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
         <!-- Actions keep their slot at all times: fading them in instead of
              mounting them keeps the header from reflowing on hover. -->
         <div class="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/col:opacity-100">
-          <UButton
+          <IconButton
             icon="i-lucide-plus"
-            size="xs"
-            color="neutral"
-            variant="ghost"
             aria-label="Add task"
             @click.stop="startCompose(column.id)"
           />
-          <UDropdownMenu
+          <OnDemandMenu
             v-if="!isCustomerView"
             :items="columnMenu(column)"
           >
-            <UButton
+            <IconButton
               icon="i-lucide-ellipsis"
-              size="xs"
-              color="neutral"
-              variant="ghost"
               aria-label="Column options"
               @click.stop
             />
@@ -966,7 +960,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
                 :style="{ backgroundColor: (item as { hex: string }).hex }"
               />
             </template>
-          </UDropdownMenu>
+          </OnDemandMenu>
         </div>
       </header>
 
@@ -1079,7 +1073,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
     </div>
 
     <!-- Delete column confirm -->
-    <UModal
+    <OnDemandModal
       :open="deletingColumn !== null"
       title="Delete column?"
       :description="deleteColumnPrompt?.description"
@@ -1099,10 +1093,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
           @click="confirmDeleteColumn"
         />
       </template>
-    </UModal>
+    </OnDemandModal>
 
     <!-- Permanent delete confirms — the trash is the last stop before these -->
-    <UModal
+    <OnDemandModal
       :open="purgingTask !== null"
       title="Delete this task for good?"
       :description="purgingTask ? `\u201C${purgingTask.title}\u201D and its updates are removed permanently. This cannot be undone.` : ''"
@@ -1122,9 +1116,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
           @click="confirmPurgeTask"
         />
       </template>
-    </UModal>
+    </OnDemandModal>
 
-    <UModal
+    <OnDemandModal
       :open="purgingColumn !== null"
       title="Delete this column for good?"
       :description="purgeColumnPrompt ?? ''"
@@ -1144,7 +1138,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onBoardKeydown))
           @click="confirmPurgeColumn"
         />
       </template>
-    </UModal>
+    </OnDemandModal>
   </div>
 
   <div

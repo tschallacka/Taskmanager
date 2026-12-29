@@ -239,7 +239,7 @@ function confirmRevoke(customerId: string, invitation: CustomerInvitation) {
 
 <template>
   <div>
-    <UModal
+    <OnDemandModal
       v-model:open="open"
       :title="activeTeam ? `Customers of ${activeTeam.name}` : 'Customers'"
       description="Customers group projects and log in to follow them. They see only the tasks you share with them."
@@ -541,11 +541,11 @@ function confirmRevoke(customerId: string, invitation: CustomerInvitation) {
           </div>
         </div>
       </template>
-    </UModal>
+    </OnDemandModal>
 
     <!-- Same modal layer as the popup (app.config.ts), declared last so it opens on top of it. A lower z-index here
          put the confirmation behind the popup, where nobody could click it. -->
-    <UModal
+    <OnDemandModal
       v-model:open="isConfirmOpen"
       :title="confirmRequest?.title"
       :description="confirmRequest?.description"
@@ -570,6 +570,6 @@ function confirmRevoke(customerId: string, invitation: CustomerInvitation) {
           </UButton>
         </div>
       </template>
-    </UModal>
+    </OnDemandModal>
   </div>
 </template>

@@ -81,7 +81,7 @@ async function handleCreateTeam() {
 <template>
   <div>
     <!-- Create Team Modal -->
-    <UModal
+    <OnDemandModal
       v-model:open="isCreateOpen"
       title="Create New Team"
       description="Collaborate on boards with your teammates."
@@ -128,10 +128,10 @@ async function handleCreateTeam() {
           </div>
         </form>
       </template>
-    </UModal>
+    </OnDemandModal>
 
     <!-- Join a team with a code modal -->
-    <UModal
+    <OnDemandModal
       v-model:open="isJoinOpen"
       title="Join a team with a code"
       description="Enter a team code shared by a teammate to join."
@@ -180,6 +180,6 @@ async function handleCreateTeam() {
           </div>
         </form>
       </template>
-    </UModal>
+    </OnDemandModal>
   </div>
 </template>

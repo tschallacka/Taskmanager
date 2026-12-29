@@ -19,14 +19,16 @@ test('1: the help page describes the phone column picker and the swipe between c
 })
 
 test('2: the desktop context menu is off on a phone, so a long-press cannot open it', () => {
-  assert.match(card, /<UContextMenu\s+:items="menuItems"\s+:disabled="trashed \|\| phoneWidth"/, 'the context menu is disabled at phone width')
+  const fn = card.match(/function openCardMenu\(event: MouseEvent\) \{([\s\S]*?)\n\}/)
+  assert.match(fn?.[1] ?? '', /^\s*if \(trashed\.value \|\| isPhoneWidth\(\)\) return/, 'the context menu is not opened at phone width')
 })
 
 test('2: a long-press (the contextmenu event) on a phone opens the card\'s bottom sheet through the menu event', () => {
-  assert.match(card, /@contextmenu="onPhoneLongPress"/, 'the card listens for the long-press event')
+  assert.match(card, /@contextmenu="onContextMenu"/, 'the card listens for the long-press event')
+  assert.match(card, /function onContextMenu\(event: MouseEvent\) \{\s*endPress\(\)\s*onPhoneLongPress\(event\)/, 'and the phone\'s sheet goes first')
   const fn = card.match(/function onPhoneLongPress\(event: Event\) \{([\s\S]*?)\n\}/)
   assert.ok(fn, 'onPhoneLongPress exists')
-  assert.match(fn[1]!, /phoneWidth\.value/, 'it acts only at phone width')
+  assert.match(fn[1]!, /isPhoneWidth\(\)/, 'it acts only at phone width')
   assert.match(fn[1]!, /event\.preventDefault\(\)/, 'it stops the native menu')
   assert.match(fn[1]!, /emit\('menu', props\.task\.id\)/, 'it opens the same sheet as the three-dot: the menu event')
 })

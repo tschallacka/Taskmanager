@@ -104,6 +104,7 @@ const items = computed<ContextMenuItem[][]>(() => {
       class="group flex min-w-0 items-center gap-1 truncate rounded px-1.5 py-0.5 font-medium ring-1 ring-inset"
       :class="[attrs.class, chipClass, removable ? 'cursor-pointer' : '']"
       :style="attrs.style"
+      :data-label-menu="editable ? '' : undefined"
       :title="editable ? `${tag} — right-click to change colour` : tag"
       @click="onClick"
       @contextmenu="onContextMenu"

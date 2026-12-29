@@ -16,7 +16,7 @@ test('the app gives modals the z-70 layer that the confirmation must share', () 
 
 test('the confirmation does not set a z-index below the modal layer', () => {
   const source = read('app/components/CustomersModal.vue')
-  const confirm = source.slice(source.lastIndexOf('<UModal', source.indexOf('v-model:open="isConfirmOpen"')))
+  const confirm = source.slice(source.lastIndexOf('<OnDemandModal', source.indexOf('v-model:open="isConfirmOpen"')))
   const ui = confirm.slice(0, confirm.indexOf('>'))
   const zs = [...ui.matchAll(/z-\[(\d+)\]|z-(\d+)/g)].map(m => Number(m[1] ?? m[2]))
   for (const z of zs) assert.ok(z >= 70, `the confirmation z-${z} is below the modal layer z-70`)
@@ -31,7 +31,7 @@ test('the confirmation is declared after the customers popup, so at equal layer 
 
 test('a long confirmation title wraps and keeps clear of the close button (390 px)', () => {
   const source = read('app/components/CustomersModal.vue')
-  const confirm = source.slice(source.lastIndexOf('<UModal', source.indexOf('v-model:open="isConfirmOpen"')))
+  const confirm = source.slice(source.lastIndexOf('<OnDemandModal', source.indexOf('v-model:open="isConfirmOpen"')))
   const ui = confirm.slice(0, confirm.indexOf('>'))
   assert.match(ui, /title: '[^']*break-words/, 'the title may break long words')
   assert.match(ui, /title: '[^']*pe-10/, 'the title leaves room for the close button')

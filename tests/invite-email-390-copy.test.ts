@@ -47,7 +47,7 @@ test('an invitation row (the link row) wraps its address at 390 px, at word brea
 })
 
 test('the Customers popup title leaves room for the close button at 390 px', () => {
-  const modal = customers.slice(customers.indexOf('<UModal'), customers.indexOf('>', customers.indexOf('<UModal')) + 1)
+  const modal = customers.slice(customers.indexOf('<OnDemandModal'), customers.indexOf('>', customers.indexOf('<OnDemandModal')) + 1)
   assert.match(modal, /ui="\{[^}]*title: '[^']*\bpr-1[02]\b/)
 })
 

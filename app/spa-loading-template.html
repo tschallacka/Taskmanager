@@ -10,13 +10,16 @@
 </script>
 <script>
   // Asks for what the first screen needs while the app's JavaScript is still on its way (taken once by app/utils/earlyFetch.ts).
-  // Only for somebody who was signed in on the last visit, and never on a page a visitor can open.
+  // Never on a page a visitor can open. Somebody who was signed in on the last visit gets everything at once. On a device that
+  // does not know, only the session is asked, as the app would, and the rest follows as soon as the answer names a person.
   // Beside each request it reads what this device kept of the last visit (app/utils/kept.ts), if that is still this person's.
   try {
-    if (localStorage.getItem('tm-signed-in') === '1' && window.fetch && /^\/($|projects|office|team|people|settings|admin|shared-with-me)/.test(location.pathname)) {
+    if (window.fetch && /^\/($|projects|office|team|people|settings|admin|shared-with-me)/.test(location.pathname)) {
+      var known = localStorage.getItem('tm-signed-in') === '1'
+      var session = null
       var early = { at: Date.now(), answers: {}, kept: {} }
       var note = JSON.parse(localStorage.getItem('tm-kept-for') || 'null')
-      var base = note && note.until > Date.now() && window.indexedDB ? new Promise(function (resolve) {
+      var base = known && note && note.until > Date.now() && window.indexedDB ? new Promise(function (resolve) {
         var opening = indexedDB.open('taskmanager-kept', 1)
         opening.onupgradeneeded = function () {
           opening.result.createObjectStore('kept', { keyPath: 'key' }).createIndex('at', 'at')
@@ -34,11 +37,18 @@
         }).then(function (value) { return value || undefined }, function () { return undefined })
       }
       var ask = function (path) {
-        early.answers[path] = fetch(path, { credentials: 'same-origin' })
+        var send = function () { return fetch(path, { credentials: 'same-origin' }) }
+        early.answers[path] = session ? session.then(send) : send()
         early.answers[path].catch(function () {})
         if (base) early.kept[path] = read(path)
       }
       ask('/api/auth/get-session')
+      if (!known) {
+        // A copy is read: the answer itself is the app's.
+        session = early.answers['/api/auth/get-session'].then(function (answer) { return answer.clone().json() }).then(function (body) {
+          if (!body || !body.user) throw new Error('Nobody is signed in')
+        })
+      }
       ask('/api/projects')
       ask('/api/settings')
       // A board's id is longer than the name of any page beside it (/projects/portfolios).

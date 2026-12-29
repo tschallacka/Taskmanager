@@ -20,6 +20,7 @@ test('each More item selects its view on activation, the same as a click on a ta
   assert.doesNotMatch(page, /@click\.prevent="setView\(v\.key\)"/)
 })
 
-test('the menu is a UDropdownMenu, which gives the arrow keys and Escape', () => {
-  assert.match(page, /<UDropdownMenu\s+v-if="moreItems\.length"\s+:items="moreItems"/)
+test('the menu is a UDropdownMenu, made on first use, which gives the arrow keys and Escape', () => {
+  assert.match(readFileSync(new URL('../app/components/OnDemandMenu.vue', import.meta.url), 'utf8'), /<UDropdownMenu\s+v-if="used"/)
+  assert.match(page, /<OnDemandMenu\s+v-if="moreItems\.length"\s+:items="moreItems"/)
 })

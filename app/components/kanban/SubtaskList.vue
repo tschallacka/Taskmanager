@@ -294,7 +294,7 @@ onBeforeUnmount(destroySortable)
             :image="personById(sub.assigneeId)!.image"
             size="3xs"
           />
-          <UDropdownMenu
+          <OnDemandMenu
             v-if="!locked"
             :items="[[{ label: 'Remove subtask', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => removeSubtask(sub.id) }]]"
             :content="{ align: 'end', collisionPadding: 12 }"
@@ -307,7 +307,7 @@ onBeforeUnmount(destroySortable)
               aria-label="Subtask options"
               class="opacity-0 transition-opacity focus-visible:opacity-100 group-hover/sub:opacity-100"
             />
-          </UDropdownMenu>
+          </OnDemandMenu>
           <UButton
             v-if="!locked"
             icon="i-lucide-x"

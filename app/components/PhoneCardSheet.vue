@@ -77,7 +77,7 @@ function saveDue(value: string | null) {
 </script>
 
 <template>
-  <UModal
+  <OnDemandModal
     :open="props.open"
     :title="props.title"
     :ui="{ header: 'min-w-0', wrapper: 'min-w-0 flex-1', title: 'min-w-0 truncate pe-10' }"
@@ -194,5 +194,5 @@ function saveDue(value: string | null) {
         </div>
       </template>
     </template>
-  </UModal>
+  </OnDemandModal>
 </template>
