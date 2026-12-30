@@ -40,5 +40,7 @@ test('the board page measures its tabs after the browser has laid the page out, 
 })
 
 test('the frame of the app is fetched beside the page, not after it', () => {
-  assert.match(read('app/plugins/early-layout.client.ts'), /import\('~\/layouts\/app\.vue'\)/)
+  const plugin = read('app/plugins/early-layout.client.ts')
+  assert.match(plugin, /import\('~\/layouts\/app\.vue'\)/)
+  assert.match(plugin, /order: -30,/, 'before the router (-20), which holds the later plugins until the page\'s code is there')
 })
