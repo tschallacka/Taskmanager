@@ -2,6 +2,10 @@
 
 All notable changes to Arnotes are documented in this file.
 
+## 0.66.1 - 2026-12-30
+
+- **The app's frame is now really fetched beside the page.** In 0.66.0 the request still waited for the page's code (`app/plugins/early-layout.client.ts`).
+
 ## 0.66.0 - 2026-12-29
 
 - **A board is on screen sooner, because the app builds a quarter of the parts.** Opening a board of 58 cards made 2,976 components before the first card was on screen; now it makes some 770. Nothing looks or works differently (`tests/speed-light-board.test.ts`).
